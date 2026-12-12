@@ -1,0 +1,43 @@
+name: Smart Bookmarks PR Review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  checks: read
+concurrency:
+  group: smart-bookmarks-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  decision:
+    name: PR quality decision
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Wait for the agent Check Run on this exact PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_ID: ${{ vars.PR_REVIEW_APP_ID }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_REPO" == "$GITHUB_REPOSITORY" ]] || { echo "Fork PRs require human review"; exit 1; }
+          [[ "$APP_ID" =~ ^[1-9][0-9]*$ ]] || { echo "Configure PR_REVIEW_APP_ID in repository variables"; exit 1; }
+          run_id=$(printf '%s' "$GITHUB_REPOSITORY:$NUMBER:$HEAD_SHA" | sha256sum | cut -c1-32)
+          expected="local-pr-review:$(printf '%s' "$run_id" | sha256sum | cut -d' ' -f1)"
+          for ((i=0; i<114; i++)); do
+            result=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?check_name=Local%20PR%20Review&app_id=$APP_ID&per_page=100&filter=all" |
+              jq -sr --arg expected "$expected" --arg sha "$HEAD_SHA" --arg app "$APP_ID" '
+                [.[].check_runs[] | select(.external_id == $expected and .head_sha == $sha and (.app.id|tostring) == $app)]
+                | if length == 0 then "waiting" elif length != 1 then "ambiguous"
+                  elif .[0].status != "completed" then "waiting" else .[0].conclusion end')
+            case "$result" in
+              success) echo "Agent passed this PR"; exit 0 ;;
+              waiting) sleep 20 ;;
+              *) echo "Agent decision: $result"; exit 1 ;;
+            esac
+          done
+          echo "No agent decision before the deadline. Check the dispatch workflow and private runner."
+          exit 1
