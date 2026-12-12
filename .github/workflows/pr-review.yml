@@ -4,6 +4,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   checks: read
+  actions: read
 concurrency:
   group: smart-bookmarks-review-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -35,7 +36,12 @@ jobs:
                   elif .[0].status != "completed" then "waiting" else .[0].conclusion end')
             case "$result" in
               success) echo "Agent passed this PR"; exit 0 ;;
-              waiting) sleep 20 ;;
+              waiting)
+                relay=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/dispatch-pr-review.yml/runs?event=workflow_run&per_page=100" |
+                  jq -r --arg title "Relay $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT" '
+                    [.workflow_runs[] | select(.display_title == $title and .status == "completed" and .conclusion != "success")] | first | .html_url // empty')
+                if [[ -n "$relay" ]]; then echo "Review dispatch failed: $relay"; exit 1; fi
+                sleep 20 ;;
               *) echo "Agent decision: $result"; exit 1 ;;
             esac
           done
