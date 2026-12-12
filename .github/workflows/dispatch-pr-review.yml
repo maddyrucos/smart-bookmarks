@@ -1,0 +1,42 @@
+name: Dispatch PR review
+on:
+  workflow_run:
+    workflows: ['Smart Bookmarks PR Review']
+    types: [in_progress]
+permissions:
+  pull-requests: read
+jobs:
+  dispatch:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/pr-review.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: pr-review-dispatch
+    steps:
+      - name: Resolve the open same-repository PR from GitHub metadata
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          number=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f "head=$GITHUB_REPOSITORY_OWNER:$HEAD_BRANCH" |
+            jq -er --arg repo "$GITHUB_REPOSITORY" --arg sha "$HEAD_SHA" '
+              [.[] | select(.head.sha == $sha and .head.repo.full_name == $repo)]
+              | if length == 1 then .[0].number else error("Expected one current same-repo PR") end')
+          [[ "$number" =~ ^[1-9][0-9]*$ ]]
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+      - name: Start the private runner workflow on main
+        env:
+          GH_TOKEN: ${{ secrets.PR_REVIEW_DISPATCH_TOKEN }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ -n "$GH_TOKEN" ]] || { echo "Configure PR_REVIEW_DISPATCH_TOKEN in the main-only pr-review-dispatch environment"; exit 1; }
+          gh workflow run review-smart-bookmarks.yml --repo maddyrucos/pr-quality-gate --ref main \
+            -f "pr_number=$NUMBER" -f "head_sha=$HEAD_SHA"
