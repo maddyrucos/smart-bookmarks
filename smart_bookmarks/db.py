@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import math
 import os
 import re
 import sqlite3
@@ -35,6 +37,15 @@ CREATE TABLE IF NOT EXISTS tags (
     source TEXT NOT NULL CHECK(source IN ('manual','ai','heuristic')),
     PRIMARY KEY (bookmark_id, name, source)
 );
+CREATE TABLE IF NOT EXISTS embeddings (
+    bookmark_id TEXT NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    body TEXT NOT NULL,
+    vector TEXT NOT NULL,
+    PRIMARY KEY (bookmark_id, position)
+);
+CREATE INDEX IF NOT EXISTS embeddings_model ON embeddings(model);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(
     bookmark_id UNINDEXED, heading, body, tags, tokenize='unicode61'
 );
@@ -194,7 +205,7 @@ class Store:
                          (lease, now + 300, row["id"]))
             return dict(row) | {"lease": lease}
 
-    def finish(self, job: dict, page: Page, tags: list[str], source: str):
+    def finish(self, job: dict, page: Page, tags: list[str], source: str, embedding=None):
         if source not in {"ai", "heuristic"}:
             raise ValueError("Invalid generated tag source")
         with self.connect() as conn:
@@ -210,6 +221,16 @@ class Store:
             conn.executemany("INSERT INTO tags VALUES(?,?,?)",
                              [(job["id"], tag, source) for tag in normalize_tags(tags)])
             self._reindex(conn, job["id"])
+            # Replace vectors alongside text, including when embedding failed or was disabled.
+            conn.execute("DELETE FROM embeddings WHERE bookmark_id=?", (job["id"],))
+            if embedding:
+                model, vectors = embedding
+                chunks = list(chunk_text(page.text))
+                if len(chunks) != len(vectors):
+                    raise ValueError("Embedding count mismatch")
+                conn.executemany("INSERT INTO embeddings VALUES(?,?,?,?,?)",
+                                 [(job["id"], i, model, body, json.dumps(vector))
+                                  for i, (body, vector) in enumerate(zip(chunks, vectors))])
             return True
 
     def fail(self, job: dict, error: str):
@@ -228,20 +249,50 @@ class Store:
         conn.executemany("INSERT INTO chunks(bookmark_id,heading,body,tags) VALUES (?,?,?,?)",
                          [(bookmark_id, row["title"], chunk, tags) for chunk in chunk_text(row["content"])])
 
-    def retrieve(self, owner: str, question: str, limit: int = 6):
+    def retrieve(self, owner: str, question: str, limit: int = 6, embedding=None):
         # Quote FTS terms instead of interpolating user-controlled operators.
         tokens = list(dict.fromkeys(re.findall(r"[^\W_]+", question.casefold())))[:24]
         tokens = [t for t in tokens if len(t) > 1]
-        if not tokens:
-            return []
         query = " OR ".join(f'"{term}"' for term in tokens)
         with self.connect() as conn:
+            conn.execute("BEGIN")
             rows = conn.execute(
                 """SELECT b.id,b.url,b.final_url,b.title,b.fetched_at,c.body
                    FROM chunks c JOIN bookmarks b ON c.bookmark_id=b.id
                    WHERE chunks MATCH ? AND b.owner=?
                    ORDER BY bm25(chunks, 0, 3, 1, 2), c.rowid LIMIT ?""",
-                (query, owner, limit * 4)).fetchall()
+                (query, owner, limit * 4)).fetchall() if tokens else []
+            semantic = []
+            if embedding:
+                model, query_vector = embedding
+                # Bounded exact cosine search for a single-host MVP. Larger collections
+                # fall back to FTS instead of silently querying only a partial index.
+                count = conn.execute(
+                    """SELECT count(*) FROM embeddings e JOIN bookmarks b ON e.bookmark_id=b.id
+                       WHERE b.owner=? AND e.model=?""", (owner, model)).fetchone()[0]
+                if count <= 10000:
+                    vectors = conn.execute(
+                        """SELECT b.id,b.url,b.final_url,b.title,b.fetched_at,e.body,e.vector
+                           FROM embeddings e JOIN bookmarks b ON e.bookmark_id=b.id
+                           WHERE b.owner=? AND e.model=?""", (owner, model))
+                    for row in vectors:
+                        vector = json.loads(row["vector"])
+                        if len(vector) != len(query_vector):
+                            continue
+                        similarity = sum(a*b for a,b in zip(vector, query_vector))
+                        if math.isfinite(similarity) and similarity >= 0.35:
+                            semantic.append((similarity, {k: row[k] for k in row.keys() if k != "vector"}))
+                    semantic.sort(key=lambda pair: pair[0], reverse=True)
+                    semantic = [row for _,row in semantic[:limit*4]]
+            # Reciprocal rank fusion avoids comparing unrelated BM25/cosine scales.
+            if semantic:
+                fused = {}
+                for ranking in (rows, semantic):
+                    for rank, row in enumerate(ranking, 1):
+                        key = (row["id"], row["body"])
+                        score, _ = fused.get(key, (0, row))
+                        fused[key] = (score + 1/(60+rank), row)
+                rows = [row for _,row in sorted(fused.values(), key=lambda pair: pair[0], reverse=True)]
         # At most two chunks from any one bookmark; never expose another owner.
         seen = {}
         results = []

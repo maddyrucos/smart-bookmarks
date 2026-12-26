@@ -13,6 +13,7 @@ class Settings:
     ai_base_url: str | None = None
     ai_api_key: str | None = None
     ai_model: str | None = None
+    embedding_model: str | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -31,7 +32,8 @@ class Settings:
             raise RuntimeError("Each account must have a distinct token")
         model = os.getenv("BOOKMARKS_AI_MODEL")
         base = os.getenv("BOOKMARKS_AI_BASE_URL")
-        if bool(base) != bool(model):
-            raise RuntimeError("Set both BOOKMARKS_AI_BASE_URL and BOOKMARKS_AI_MODEL, or neither")
+        embedding = os.getenv("BOOKMARKS_EMBEDDING_MODEL")
+        if bool(base) != bool(model or embedding):
+            raise RuntimeError("Set BOOKMARKS_AI_BASE_URL and at least one model, or neither")
         return cls(Path(os.getenv("BOOKMARKS_DATABASE", "data/bookmarks.sqlite3")), tokens,
-                   base, os.getenv("BOOKMARKS_AI_API_KEY"), model)
+                   base, os.getenv("BOOKMARKS_AI_API_KEY"), model, embedding)

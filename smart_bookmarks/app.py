@@ -13,7 +13,7 @@ from .config import Settings
 from .db import Store, normalize_tags
 from .fetch import FetchError, fetch_page, normalize_url
 from .importer import BookmarkParser, MAX_IMPORT_BYTES
-from .knowledge import Model, answer_question, process_job
+from .knowledge import Model, answer_question, process_job, retrieve_sources
 
 STATIC = Path(__file__).parent / "static"
 
@@ -171,7 +171,7 @@ def create_app(settings: Settings | None = None, *, fetcher=fetch_page, model_ov
 
     @app.get("/api/search")
     def search(owner: Annotated[str, Depends(authenticated)], q: str = Query(min_length=1,max_length=2000)):
-        return {"items":store.retrieve(owner, q)}
+        return {"items":retrieve_sources(store, owner, q, model)}
 
     @app.post("/api/ask")
     def ask(data: QuestionInput, owner: Annotated[str, Depends(authenticated)]):

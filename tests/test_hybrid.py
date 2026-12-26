@@ -1,0 +1,112 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from fastapi.testclient import TestClient
+
+from smart_bookmarks.app import create_app
+from smart_bookmarks.config import Settings
+from smart_bookmarks.db import Store
+from smart_bookmarks.fetch import Page
+from smart_bookmarks.knowledge import Model, ModelError
+
+A={"Authorization":"Bearer "+"a"*32}
+B={"Authorization":"Bearer "+"b"*32}
+
+
+class SemanticModel:
+    failed = False
+    model_key = "one"
+
+    def embed(self, texts):
+        if self.failed:
+            return None
+        return self.model_key, [[1.,0.] if any(x in t.lower() for x in ("vehicle","automobile")) else [0.,1.] for t in texts]
+
+    def json_call(self, *_):
+        raise ModelError("offline chat")
+
+
+class HybridTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path=Path(self.temp.name)/"db"
+        self.model=SemanticModel()
+        self.texts={"https://example.com/a":"Automobile engine maintenance.",
+                    "https://example.com/b":"Automobile private other owner.",
+                    "https://example.com/c":"Plant cultivation."}
+        self.settings=Settings(self.path, {"a":"a"*32,"b":"b"*32})
+        self.app=create_app(self.settings,model_override=self.model,
+                            fetcher=lambda url: Page(url,"",self.texts[url]))
+        self.client=TestClient(self.app)
+
+    def tearDown(self):
+        self.client.close()
+        self.temp.cleanup()
+
+    def add(self, suffix, headers=A):
+        row=self.client.post("/api/bookmarks", headers=headers,json={"url":"https://example.com/"+suffix}).json()["item"]
+        self.ingest(row,headers)
+        return row
+
+    def ingest(self,row,headers=A):
+        self.assertEqual(self.client.post("/api/bookmarks/"+row["id"]+"/ingest",headers=headers).json()["status"],"ready")
+
+    def search(self,q,headers=A):
+        return self.client.get("/api/search",headers=headers,params={"q":q}).json()["items"]
+
+    def test_semantic_citations_persistence_and_isolation(self):
+        a,b=self.add("a"),self.add("b",B)
+        self.add("c")
+        self.assertEqual([x["id"] for x in self.search("vehicle")],[a["id"]])
+        self.assertEqual([x["id"] for x in self.search("vehicle",B)],[b["id"]])
+        answer=self.client.post("/api/ask",headers=A,json={"question":"vehicle"}).json()
+        self.assertEqual(answer["sources"][0]["bookmark_id"],a["id"])
+        self.assertNotIn("other owner",str(answer))
+        reopened=Store(self.path)
+        self.assertEqual(reopened.retrieve("a","vehicle",embedding=("one",[1.,0.]))[0]["id"],a["id"])
+        self.client.put("/api/bookmarks/"+a["id"]+"/tags",headers=A,json={"tags":["new-tag"]})
+        self.assertEqual(self.search("vehicle")[0]["id"],a["id"])
+
+    def test_refresh_delete_and_fallback(self):
+        a=self.add("a")
+        self.model.failed=True
+        self.assertEqual(self.search("Automobile")[0]["id"],a["id"])
+        self.assertEqual(self.search("vehicle"),[])
+        self.model.failed=False
+        self.model.model_key="two"
+        self.assertEqual(self.search("vehicle"),[])
+        self.model.model_key="one"
+        self.texts["https://example.com/a"]="Plant cultivation."
+        self.ingest(a)
+        self.assertEqual(self.search("vehicle"),[])
+        self.texts["https://example.com/a"]="Automobile again."
+        self.ingest(a)
+        self.assertEqual(self.search("vehicle")[0]["id"],a["id"])
+        self.model.failed=True
+        self.ingest(a) # refresh without vectors invalidates previous embedding
+        self.model.failed=False
+        self.assertEqual(self.search("vehicle"),[])
+        self.ingest(a)
+        self.assertEqual(self.client.delete("/api/bookmarks/"+a["id"],headers=A).status_code,204)
+        self.assertEqual(self.search("vehicle"),[])
+        with self.app.state.store.connect() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0],0)
+
+    def test_embedding_api_validation(self):
+        model=Model(Settings(self.path,{}, "http://localhost:9000/v1",None,None,"vec"))
+        response=httpx.Response(200,request=httpx.Request("POST","http://localhost:9000/v1/embeddings"),
+                                json={"data":[{"index":1,"embedding":[0.,4.]},{"index":0,"embedding":[3.,0.]}]})
+        with patch("smart_bookmarks.knowledge.httpx.Client") as client:
+            client.return_value.__enter__.return_value.post.return_value=response
+            self.assertEqual(model.embed(["one","two"])[1],[[1.,0.],[0.,1.]])
+            response=httpx.Response(200,request=httpx.Request("POST","http://localhost:9000/v1/embeddings"),
+                                  json={"data":[{"index":0,"embedding":[0.,0.]}]})
+            client.return_value.__enter__.return_value.post.return_value=response
+            self.assertIsNone(model.embed(["one"]))
+
+
+if __name__=="__main__":
+    unittest.main()

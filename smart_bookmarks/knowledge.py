@@ -1,7 +1,9 @@
 """Model-independent knowledge ingestion, tagging and grounded Q&A."""
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import logging
 import re
 from collections import Counter
@@ -9,7 +11,7 @@ from collections import Counter
 import httpx
 
 from .config import Settings
-from .db import Store, normalize_tags
+from .db import Store, chunk_text, normalize_tags
 from .fetch import FetchError, Page, fetch_page
 
 log = logging.getLogger(__name__)
@@ -25,6 +27,38 @@ class Model:
         self.base = settings.ai_base_url
         self.key = settings.ai_api_key
         self.model = settings.ai_model
+        self.embedding_model = settings.embedding_model
+
+    def embed(self, texts: list[str]):
+        if not self.base or not self.embedding_model:
+            return None
+        headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        try:
+            with httpx.Client(timeout=30, follow_redirects=False, trust_env=False) as client:
+                response = client.post(self.base.rstrip("/") + "/embeddings",
+                    headers=headers, json={"model": self.embedding_model, "input": texts})
+                response.raise_for_status()
+                rows = response.json()["data"]
+            if not isinstance(rows, list) or len(rows) != len(texts):
+                raise ValueError("Invalid embedding count")
+            ordered = sorted(rows, key=lambda row: row["index"])
+            if [r["index"] for r in ordered] != list(range(len(texts))):
+                raise ValueError("Invalid embedding indices")
+            result = []
+            for row in ordered:
+                vector = row["embedding"]
+                if not isinstance(vector, list) or not 1 <= len(vector) <= 4096:
+                    raise ValueError("Invalid vector dimensions")
+                if not all(type(v) in (float,int) and math.isfinite(v) for v in vector):
+                    raise ValueError("Invalid vector")
+                norm = math.hypot(*vector)
+                if not math.isfinite(norm) or norm == 0 or (result and len(vector) != len(result[0])):
+                    raise ValueError("Invalid vector norm or inconsistent dimensions")
+                result.append([v/norm for v in vector])
+            model_key = hashlib.sha256((self.base.rstrip("/") + "\0" + self.embedding_model).encode()).hexdigest()
+            return model_key, result
+        except (ValueError, KeyError, TypeError, IndexError, OverflowError, httpx.HTTPError):
+            return None
 
     def json_call(self, system: str, payload: dict) -> dict:
         if not self.base or not self.model:
@@ -77,7 +111,8 @@ def process_job(store: Store, job: dict, model: Model, fetcher=fetch_page):
         if not page.title:
             page = Page(page.url, job["title"], page.text)
         tags, source = generate_tags(page, model)
-        store.finish(job, page, tags, source)
+        embedding = optional_embedding(model, list(chunk_text(page.text)))
+        store.finish(job, page, tags, source, embedding)
     except FetchError as exc:
         store.fail(job, str(exc))
     except Exception:
@@ -93,10 +128,23 @@ def excerpt_around_terms(text: str, terms: list[str], limit: int = 600) -> str:
     return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
+def optional_embedding(model, texts):
+    embed = getattr(model, "embed", None)
+    if not embed or not texts:
+        return None
+    return embed(texts)
+
+
+def retrieve_sources(store, owner, question, model, *, keywords=None):
+    embedding = optional_embedding(model, [question])
+    query_vector = (embedding[0], embedding[1][0]) if embedding else None
+    return store.retrieve(owner, keywords if keywords is not None else question, embedding=query_vector)
+
+
 def answer_question(store: Store, owner: str, question: str, model: Model):
     terms = [t for t in re.findall(r"[^\W_]+", question.casefold()) if len(t) > 1 and t not in STOP]
     # Remove common question words, so they don't alone count as evidence.
-    sources = store.retrieve(owner, " ".join(terms))
+    sources = retrieve_sources(store, owner, question, model, keywords=" ".join(terms))
     if not sources:
         return {"answer": "No matching saved material was found.", "mode": "no_evidence", "sources": []}
     evidence = []

@@ -45,6 +45,18 @@ python -m smart_bookmarks.worker --once --max-jobs 50
 
 Pending bookmarks are collected by the worker, which polls a durable SQLite-backed queue. Use **Refresh** to see ingestion results, or **Fetch / refresh** to ingest a single item immediately without a worker. Failed pages can be retried manually. Only one job may own a bookmark's ingestion lease at a time; an abandoned lease expires and can be recovered. Previous successful snapshots remain searchable if a refresh fails. Deleting a bookmark deletes its text, tags and search index.
 
+### Import directly from Chromium (Chrome, Edge, Brave)
+
+1. Start the backend and worker above.
+2. Open `chrome://extensions` (or your browser’s equivalent), turn on **Developer mode**, choose **Load unpacked**, and select this repository’s `extension/` directory.
+3. Open Smart Bookmarks from the extensions menu. Enter the backend origin and your account token.
+4. Choose **Load bookmark preview**. Review the titles and full URLs, select the links you want to send, then choose **Import selected**. Nothing is selected by default. Allow access to your configured backend when prompted.
+5. Keep the popup open until it reports the result. The backend imports in batches, deduplicates URLs, and queues public pages for background ingestion. You can reopen the extension and repeat the import; it will not delete or overwrite existing bookmarks.
+
+The extension requests bookmark-tree permission to display the preview and temporary permission to access the chosen backend. The browser may express that host permission more broadly than the exact port; the extension sends requests only to the exact origin you enter, refuses redirects, and attempts to revoke the permission after each import. Use HTTPS for any remote backend; local plain HTTP is allowed only on localhost and 127.0.0.1. The popup does not store backend credentials, send data until you click Import, access history/cookies/tab contents, or run background exports. Closing the popup can interrupt the import, but repeating it is safe. Sensitive URLs (including private query parameters) must be excluded by you; the importer does not infer what is confidential.
+
+This is additive, user-triggered import, not bidirectional synchronization; folder hierarchy and removal synchronization are not supported. The extension is not published to a browser store. Firefox and Safari can still use HTML export.
+
 ### Configure AI tagging and answers
 
 Without a model Smart Bookmarks works offline after ingestion: it creates explicitly labeled `heuristic` tags and returns exact saved excerpts with source references. For genuine AI tags and synthesized answers configure an OpenAI-compatible *operator-selected* server (for example a local LM Studio or other compatible local server), using the server's model identifier:
@@ -57,6 +69,20 @@ export BOOKMARKS_AI_MODEL="your-loaded-model-id"
 ```
 
 Set these in both service and worker environments before starting them. The backend sends bookmark text to the configured model for tagging and selected excerpts for answering. Only enable a provider you trust with this private material; a local model avoids cloud API charges. The browser does not receive model credentials. Incorrect/incomplete structured responses cause a labeled extractive or heuristic fallback. A model's answer is not guaranteed factually correct: inspect its linked evidence.
+
+### Optional semantic and hybrid search
+
+Configure an OpenAI-compatible provider with an embedding model:
+
+```bash
+export BOOKMARKS_AI_BASE_URL="http://127.0.0.1:1234/v1"
+export BOOKMARKS_EMBEDDING_MODEL="your-loaded-embedding-model-id"
+# Optional: BOOKMARKS_AI_MODEL and BOOKMARKS_AI_API_KEY as above.
+```
+
+The service and worker must use the same embedding configuration. An embedding model can be used without a chat model: answers remain extractive and tags heuristic in that case. When configured, the backend sends page text chunks to the operator-selected embedding service during ingestion and the question text during search. Use only a trusted provider; these are private data. Provider errors, invalid vectors, missing embeddings or an unconfigured endpoint fall back to FTS5. For existing bookmarks, use **Fetch / refresh** to index them under the selected model; changing models (or changing a model under the same ID) requires re-fetching/reindexing. A new endpoint/model ID never compares against vectors from an older endpoint/model ID.
+
+Hybrid retrieval combines owner-scoped FTS5 with cosine-ranked embeddings (a minimum similarity of 0.35 and reciprocal rank fusion), and uses exactly the same citations pipeline for both. Vectors are stored locally in SQLite, updated atomically with the new page snapshot and removed on deletion. Manual tags update lexical search without discarding page vectors. This MVP runs an exact vector scan for up to 10,000 indexed chunks per account/model; above that limit, search uses FTS5. Semantic similarity is heuristic and not proof of relevance. For a larger public service, use an approximate-nearest-neighbor index such as pgvector and evaluate ranking against a labeled dataset.
 
 ## How it works
 
@@ -92,15 +118,16 @@ This MVP is designed for local, trusted operators. Do not expose it directly on 
 
 The fetcher validates URL scheme, credentials, port and host, rejects any private/link-local/loopback/reserved or unsafe IPv6 DNS answer, connects directly to a validated numeric IP (preserving TLS hostname verification), repeats validation on redirects, and caps redirects and downloaded bytes. Socket timeouts are best-effort; slow DNS/header responses and worker resource abuse also require network-level egress policies and process isolation before a hostile multi-user deployment. No proxy environment or browser sessions are used. The application cannot access private bookmarked pages. Never import URLs with sensitive query tokens or secrets. Only ingest pages you may lawfully collect and use; respect access requirements and site terms.
 
-Lexical retrieval is deliberately simple; no embeddings/reranker or browser extension yet. Model prompt injection protections limit output to structured labels/claims and verified source IDs; citations alone do not prove that the model's prose is supported. A production service should add stronger evidence evaluation, user registration/session management, quotas, sandboxed egress, async distributed jobs, richer extraction/deduplication and vector/semantic retrieval. Browser extension sync can then use the same authenticated API.
+Hybrid retrieval and the optional browser extension are intentionally local-first MVPs; no ANN search, learned reranker or background browser sync yet. Model prompt injection protections limit output to structured labels/claims and verified source IDs; citations alone do not prove that the model's prose is supported. A production service should add stronger evidence evaluation, user registration/session management, quotas, sandboxed egress, async distributed jobs, richer extraction/deduplication and scalable vector retrieval. Bidirectional browser extension sync can later use the same authenticated API.
 
 ## Test
 
 ```bash
 python -m unittest discover -s tests -v
+node extension/popup.test.js
 ```
 
-Tests exercise the actual FastAPI API with a temporary database, fixture website content and mock local model outputs, with no paid API or external service. They also cover per-account isolation, redirect and DNS checks, duplicate imports, queue lease fencing, manual tag persistence, citation validation and offline fallback. See existing PR review workflows under `.github/workflows/`; this MVP adds a separate service-test workflow.
+Tests exercise the actual FastAPI API with a temporary database, fixture website content and mock local model outputs, with no paid API or external service. They also cover per-account isolation, redirect and DNS checks, duplicate imports, queue lease fencing, manual tag persistence, citation validation offline fallback, persisted hybrid retrieval and vector invalidation. The extension’s Node tests cover bookmark flattening, destination validation, HTML escaping and batching. See existing PR review workflows under `.github/workflows/`; this MVP adds a separate service-test workflow.
 
 ## License
 
