@@ -23,6 +23,40 @@ class FetchTests(unittest.TestCase):
             with self.assertRaises(FetchError):
                 resolve_public("example.com",443)
 
+    def test_ipv6_site_local_literal_and_dns_rejected(self):
+        for url in ("http://[fec0::1]/", "https://[feff:abcd::1]/"):
+            with self.subTest(url=url), self.assertRaises(FetchError):
+                normalize_url(url)
+        answers=[(socket.AF_INET6,socket.SOCK_STREAM,6,"",("fec0::1",443,0,0)),
+                 (socket.AF_INET,socket.SOCK_STREAM,6,"",("8.8.8.8",443))]
+        with patch("smart_bookmarks.fetch.socket.getaddrinfo",return_value=answers):
+            with self.assertRaises(FetchError):
+                resolve_public("example.com",443)
+
+    def test_hard_fetch_deadline_kills_stalled_reader(self):
+        import subprocess
+        import sys
+        import time
+        from smart_bookmarks.fetch import fetch_page_bounded
+        real_run = subprocess.run
+        def stalled_reader(args, **kwargs):
+            self.assertEqual(kwargs["input"], "https://example.com/")
+            self.assertNotIn("BOOKMARKS_TOKENS_JSON", kwargs["env"])
+            kwargs["timeout"] = .1
+            return real_run([sys.executable,"-c","import time; time.sleep(20)"], **kwargs)
+        start = time.monotonic()
+        with patch.dict("os.environ",{"BOOKMARKS_TOKENS_JSON":"secret"}), patch("smart_bookmarks.fetch.subprocess.run",side_effect=stalled_reader):
+            with self.assertRaisesRegex(FetchError,"timed out"):
+                fetch_page_bounded("https://example.com/")
+        self.assertLess(time.monotonic()-start,5)
+
+    def test_fetch_subprocess_output(self):
+        import subprocess
+        from smart_bookmarks.fetch import fetch_page_bounded
+        result=subprocess.CompletedProcess([],0,'{"url":"https://example.com/","title":"Title","text":"Body"}',"")
+        with patch("smart_bookmarks.fetch.subprocess.run",return_value=result):
+            self.assertEqual(fetch_page_bounded("https://example.com/"),Page("https://example.com/","Title","Body"))
+
     def test_dns_pin_connects_to_numeric_ip_without_second_resolution(self):
         with patch("smart_bookmarks.fetch.socket.socket") as sock, patch("smart_bookmarks.fetch.socket.getaddrinfo",side_effect=AssertionError("unexpected second resolution")):
             connection=PinnedConnection("example.com",80,"8.8.8.8",False,1)

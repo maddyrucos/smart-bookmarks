@@ -11,7 +11,7 @@ from starlette.responses import JSONResponse
 
 from .config import Settings
 from .db import Store, normalize_tags
-from .fetch import FetchError, fetch_page, normalize_url
+from .fetch import FetchError, fetch_page_bounded, normalize_url
 from .importer import BookmarkParser, MAX_IMPORT_BYTES
 from .knowledge import Model, answer_question, process_job, retrieve_sources
 
@@ -80,7 +80,7 @@ class QuestionInput(BaseModel):
     question: str = Field(min_length=2, max_length=2000)
 
 
-def create_app(settings: Settings | None = None, *, fetcher=fetch_page, model_override=None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, fetcher=fetch_page_bounded, model_override=None) -> FastAPI:
     settings = settings or Settings.from_env()
     store = Store(settings.database)
     model = model_override or Model(settings)

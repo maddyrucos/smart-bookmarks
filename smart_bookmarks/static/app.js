@@ -1,24 +1,29 @@
 'use strict';
 const byId = id => document.getElementById(id);
-let token = '';
-let session = 0;
+let activeSession = Object.freeze({token:''});
 let offset = 0;
 const limit = 30;
 const msg = s => byId('message').textContent = s;
-async function api(path, method = 'GET', body = undefined) {
-  if (!token) throw new Error('Connect with an account token first.');
-  const requestSession = session;
+function assertCurrent(context) {
+  if (context !== activeSession) throw new Error('Account changed; request ignored.');
+}
+async function api(context, path, method = 'GET', body = undefined) {
+  // The caller captures its account before ANY asynchronous work (including
+  // reading a private file). Never select credentials from mutable UI state.
+  assertCurrent(context);
+  if (!context.token) throw new Error('Connect with an account token first.');
   const response = await fetch('/api' + path, {
-    method, headers: {Authorization:'Bearer '+token, 'Content-Type':'application/json'},
+    method, headers: {Authorization:'Bearer '+context.token, 'Content-Type':'application/json'},
     body: body === undefined ? undefined : JSON.stringify(body)
   });
-  if (requestSession !== session) throw new Error('Account changed; request ignored.');
+  assertCurrent(context);
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
+    assertCurrent(context);
     throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed ('+response.status+')');
   }
   const data = response.status === 204 ? null : await response.json();
-  if (requestSession !== session) throw new Error('Account changed; request ignored.');
+  assertCurrent(context);
   return data;
 }
 function element(tag, text, parent) {
@@ -34,19 +39,27 @@ function link(text, address, parent) {
   a.href = url.href; a.target = '_blank'; a.rel = 'noopener noreferrer';
   return a;
 }
-function action(text, parent, fn) {
+async function runAction(button, context, fn) {
+  if (context !== activeSession) return;
+  const pagination = ['prev','next'].includes(button.id);
+  if (!pagination) button.disabled = true;
+  try { await fn(context); }
+  catch (e) { if (context === activeSession) msg(e.message); }
+  finally { if (context === activeSession && !pagination) button.disabled = false; }
+}
+function action(text, parent, context, fn) {
   const button = element('button', text, parent);
-  button.onclick = async () => {
-    button.disabled = true;
-    try { await fn(); } catch (e) { msg(e.message); } finally { button.disabled = false; }
-  };
+  button.onclick = () => runAction(button, context, fn);
   return button;
 }
-async function refresh() {
-  const data = await api('/bookmarks?limit='+limit+'&offset='+offset);
+async function refresh(context) {
+  const requestedOffset = offset;
+  const data = await api(context, '/bookmarks?limit='+limit+'&offset='+requestedOffset);
+  assertCurrent(context);
+  if (offset !== requestedOffset) return; // A newer page navigation won.
   const list = byId('bookmarks'); list.replaceChildren();
-  byId('page').textContent = data.items.length ? (offset + 1)+'–'+(offset+data.items.length) : 'No bookmarks on this page';
-  byId('prev').disabled = offset === 0;
+  byId('page').textContent = data.items.length ? (requestedOffset + 1)+'–'+(requestedOffset+data.items.length) : 'No bookmarks on this page';
+  byId('prev').disabled = requestedOffset === 0;
   byId('next').disabled = data.items.length < limit;
   for (const b of data.items) {
     const li = element('li', '', list);
@@ -57,38 +70,70 @@ async function refresh() {
     for (const t of b.tags) element('span', t.name+' ('+t.source+')', tags).className = 'pill';
     const controls = element('div','',li);
     controls.className='actions';
-    action('Fetch / refresh', controls, async () => { msg('Fetching…'); await api('/bookmarks/'+b.id+'/ingest','POST'); await refresh(); msg('Fetch finished.'); });
-    action('Edit manual tags', controls, async () => {
+    action('Fetch / refresh', controls, context, async ctx => {
+      msg('Fetching…'); await api(ctx, '/bookmarks/'+b.id+'/ingest','POST');
+      await refresh(ctx); assertCurrent(ctx); msg('Fetch finished.');
+    });
+    action('Edit manual tags', controls, context, async ctx => {
       const current=b.tags.filter(t=>t.source==='manual').map(t=>t.name).join(', ');
       const raw=window.prompt('Manual tags, separated with commas',current);
       if (raw===null) return;
-      await api('/bookmarks/'+b.id+'/tags','PUT',{tags:raw.split(',').map(s=>s.trim()).filter(Boolean)});
-      await refresh();
+      await api(ctx, '/bookmarks/'+b.id+'/tags','PUT',{tags:raw.split(',').map(s=>s.trim()).filter(Boolean)});
+      await refresh(ctx);
     });
-    action('Delete',controls,async () => {
+    action('Delete',controls,context,async ctx => {
       if (!window.confirm('Delete this bookmark and its saved text?')) return;
-      await api('/bookmarks/'+b.id,'DELETE'); await refresh();
+      await api(ctx, '/bookmarks/'+b.id,'DELETE'); await refresh(ctx);
     });
   }
 }
 function bind(id, fn) {
   const button = byId(id);
-  button.onclick = async () => {
-    button.disabled=true;
-    try { await fn(); } catch (e) { msg(e.message); } finally { button.disabled=false; }
-  };
+  button.onclick = () => runAction(button, activeSession, fn);
 }
-function clearPrivateView(){byId('bookmarks').replaceChildren();byId('sources').replaceChildren();byId('answer').textContent='';byId('mode').textContent='';byId('page').textContent='';byId('question').value='';byId('url').value='';byId('title').value='';byId('file').value='';}
-bind('connect',async()=>{session++;clearPrivateView();token=byId('token').value; byId('token').value=''; offset=0; await refresh(); msg('Connected.');});
-bind('disconnect',async()=>{session++;token='';byId('token').value='';clearPrivateView();msg('Disconnected.');});
+function clearPrivateView(){
+  byId('bookmarks').replaceChildren();byId('sources').replaceChildren();byId('answer').textContent='';byId('mode').textContent='';byId('page').textContent='';
+  byId('question').value='';byId('url').value='';byId('title').value='';byId('file').value='';
+  for (const id of ['refresh','add','import','ask']) byId(id).disabled=false;
+  for (const id of ['prev','next']) byId(id).disabled=true;
+}
+function switchAccount(token) {
+  activeSession = Object.freeze({token});
+  offset=0;
+  clearPrivateView();
+  byId('token').value='';
+  return activeSession;
+}
+byId('connect').onclick=async()=>{
+  const context=switchAccount(byId('token').value);
+  msg('Connecting…');
+  try { await refresh(context); assertCurrent(context); msg('Connected.'); }
+  catch(e) { if(context===activeSession) msg(e.message); }
+};
+byId('disconnect').onclick=()=>{switchAccount('');msg('Disconnected.');};
 bind('refresh',refresh);
-bind('prev',async()=>{offset=Math.max(0,offset-limit);await refresh();});
-bind('next',async()=>{offset+=limit;await refresh();});
-bind('add',async()=>{await api('/bookmarks','POST',{url:byId('url').value,title:byId('title').value});byId('url').value='';byId('title').value='';offset=0;await refresh();msg('Bookmark saved.');});
-bind('import',async()=>{const f=byId('file').files[0];if(!f)throw new Error('Select your browser HTML export.');if(f.size>2*1024*1024)throw new Error('File exceeds 2 MiB.');const r=await api('/import','POST',{html:await f.text()});offset=0;await refresh();msg('Imported '+r.created+'; existing '+r.existing+'; invalid '+r.invalid+'.');});
-bind('ask',async()=>{
+bind('prev',async ctx=>{offset=Math.max(0,offset-limit);await refresh(ctx);});
+bind('next',async ctx=>{offset+=limit;await refresh(ctx);});
+bind('add',async ctx=>{
+  await api(ctx,'/bookmarks','POST',{url:byId('url').value,title:byId('title').value});
+  assertCurrent(ctx);byId('url').value='';byId('title').value='';offset=0;
+  await refresh(ctx);assertCurrent(ctx);msg('Bookmark saved.');
+});
+bind('import',async ctx=>{
+  const f=byId('file').files[0];
+  if(!f)throw new Error('Select your browser HTML export.');
+  if(f.size>2*1024*1024)throw new Error('File exceeds 2 MiB.');
+  const html=await f.text();
+  assertCurrent(ctx);
+  const r=await api(ctx,'/import','POST',{html});
+  assertCurrent(ctx);offset=0;
+  await refresh(ctx);assertCurrent(ctx);
+  msg('Imported '+r.created+'; existing '+r.existing+'; invalid '+r.invalid+'.');
+});
+bind('ask',async ctx=>{
   msg('Searching saved content…'); byId('answer').textContent=''; byId('sources').replaceChildren();
-  const r=await api('/ask','POST',{question:byId('question').value});
+  const r=await api(ctx,'/ask','POST',{question:byId('question').value});
+  assertCurrent(ctx);
   byId('mode').textContent='Mode: '+r.mode;byId('answer').textContent=r.answer;
   for(const s of r.sources){const li=element('li','',byId('sources'));li.value=s.id;link(s.title||s.url,s.url,li);element('p',s.excerpt,li).className='muted';}
   msg('Search complete.');

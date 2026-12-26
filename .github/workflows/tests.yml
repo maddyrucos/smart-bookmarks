@@ -25,3 +25,4 @@ jobs:
         with:
           node-version: "22"
       - run: node extension/popup.test.js
+      - run: node tests/test_ui.js

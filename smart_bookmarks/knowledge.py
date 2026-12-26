@@ -12,7 +12,7 @@ import httpx
 
 from .config import Settings
 from .db import Store, chunk_text, normalize_tags
-from .fetch import FetchError, Page, fetch_page
+from .fetch import FetchError, Page, fetch_page_bounded
 
 log = logging.getLogger(__name__)
 STOP = set("the and for with from that this have your was are you about will what how when who where why into can could would should not our their more which there they has had its just only all some use used using http https www com это как для что при или его она они этот этой есть который также уже если так еще был была были него все где чем кто то на из за".split())
@@ -105,7 +105,7 @@ def generate_tags(page: Page, model: Model) -> tuple[list[str], str]:
         return heuristic_tags(page), "heuristic"
 
 
-def process_job(store: Store, job: dict, model: Model, fetcher=fetch_page):
+def process_job(store: Store, job: dict, model: Model, fetcher=fetch_page_bounded):
     try:
         page = fetcher(job["url"])
         if not page.title:

@@ -95,6 +95,23 @@ class HybridTests(unittest.TestCase):
         with self.app.state.store.connect() as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0],0)
 
+    def test_other_owner_corpus_does_not_change_lexical_rank(self):
+        store=self.app.state.store
+        def add_doc(owner, suffix, text):
+            url="https://example.com/"+suffix
+            item,_=store.add(owner,url,"")
+            job=store.claim(owner,item["id"])
+            self.assertTrue(store.finish(job,Page(url,"",text),[],"heuristic"))
+            return item["id"]
+        a1=add_doc("a","alpha","apple apple banana")
+        a2=add_doc("a","beta","banana banana banana")
+        before=[row["id"] for row in store.retrieve("a","apple banana")]
+        self.assertEqual(set(before),{a1,a2})
+        for i in range(20):
+            add_doc("b",f"other{i}","apple "*30)
+        after=[row["id"] for row in store.retrieve("a","apple banana")]
+        self.assertEqual(before,after)
+
     def test_embedding_api_validation(self):
         model=Model(Settings(self.path,{}, "http://localhost:9000/v1",None,None,"vec"))
         response=httpx.Response(200,request=httpx.Request("POST","http://localhost:9000/v1/embeddings"),

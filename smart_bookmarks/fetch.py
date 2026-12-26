@@ -8,6 +8,10 @@ from __future__ import annotations
 import codecs
 import http.client
 import ipaddress
+import json
+import os
+import subprocess
+import sys
 import re
 import socket
 import ssl
@@ -83,8 +87,8 @@ def _check_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
         raise FetchError("Destination is not a public IP address")
     if isinstance(ip, ipaddress.IPv6Address):
         # Disallow address transition mechanisms and scoped/mapped IPv6.
-        if ip.ipv4_mapped or ip.sixtofour or ip.teredo or ip in ipaddress.ip_network("64:ff9b::/96") or ip in ipaddress.ip_network("64:ff9b:1::/48"):
-            raise FetchError("IPv6 transition addresses are not supported")
+        if ip.is_site_local or ip.ipv4_mapped or ip.sixtofour or ip.teredo or ip in ipaddress.ip_network("64:ff9b::/96") or ip in ipaddress.ip_network("64:ff9b:1::/48"):
+            raise FetchError("IPv6 site-local and transition addresses are not supported")
 
 
 def resolve_public(host: str, port: int) -> list[str]:
@@ -257,3 +261,39 @@ def fetch_page(value: str) -> Page:
         finally:
             con.close()
     raise FetchError("Too many redirects")
+
+def fetch_page_bounded(value: str) -> Page:
+    """Run the DNS/socket/parser workload in a killable subprocess.
+
+    Socket inactivity timeouts alone cannot bound blocking DNS or a peer
+    trickling response headers. A hard parent deadline covers both; the child
+    receives only a validated URL on stdin, not account/model credentials.
+    """
+    normalize_url(value)
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "smart_bookmarks.fetch"],
+            input=value, text=True, encoding="utf-8", capture_output=True,
+            env={k: v for k, v in os.environ.items() if not k.startswith("BOOKMARKS_")},
+            timeout=TOTAL_TIMEOUT + 2, check=False,
+        )
+        if result.returncode:
+            raise FetchError("Website reader failed")
+        payload = json.loads(result.stdout)
+        if "error" in payload:
+            raise FetchError(payload["error"])
+        return Page(payload["url"], payload["title"], payload["text"])
+    except subprocess.TimeoutExpired:
+        raise FetchError("Website timed out") from None
+    except (OSError, ValueError, KeyError, TypeError):
+        raise FetchError("Website reader failed") from None
+
+
+if __name__ == "__main__":
+    # This subprocess runs the bounded public URL reader only, not the web or
+    # model service. Never print an exception containing request details.
+    try:
+        page = fetch_page(sys.stdin.read(MAX_URL + 1))
+        print(json.dumps({"url": page.url, "title": page.title, "text": page.text}))
+    except FetchError as exc:
+        print(json.dumps({"error": str(exc)}))

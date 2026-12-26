@@ -7,6 +7,8 @@ import re
 import sqlite3
 import time
 import uuid
+import unicodedata
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -254,13 +256,25 @@ class Store:
         tokens = list(dict.fromkeys(re.findall(r"[^\W_]+", question.casefold())))[:24]
         tokens = [t for t in tokens if len(t) > 1]
         query = " OR ".join(f'"{term}"' for term in tokens)
+        # Shared FTS5 BM25 uses corpus-wide statistics, leaking weak information
+        # through rank changes when another account adds content. Rank matches
+        # using only the calling account's document text and the query terms.
+        def words(value):
+            folded = "".join(c for c in unicodedata.normalize("NFKD", value.casefold())
+                             if not unicodedata.combining(c))
+            return Counter(re.findall(r"[^\W_]+", folded))
+        query_words = set(words(" ".join(tokens)))
+        def lexical_score(heading, body, tags):
+            return sum(weight * sum(min(counts.get(term, 0), 5) for term in query_words)
+                       for weight, counts in ((3, words(heading)), (1, words(body)), (2, words(tags))))
         with self.connect() as conn:
+            conn.create_function("owner_lexical_score", 3, lexical_score, deterministic=True)
             conn.execute("BEGIN")
             rows = conn.execute(
                 """SELECT b.id,b.url,b.final_url,b.title,b.fetched_at,c.body
                    FROM chunks c JOIN bookmarks b ON c.bookmark_id=b.id
                    WHERE chunks MATCH ? AND b.owner=?
-                   ORDER BY bm25(chunks, 0, 3, 1, 2), c.rowid LIMIT ?""",
+                   ORDER BY owner_lexical_score(c.heading,c.body,c.tags) DESC, b.id,c.rowid LIMIT ?""",
                 (query, owner, limit * 4)).fetchall() if tokens else []
             semantic = []
             if embedding:
@@ -284,7 +298,7 @@ class Store:
                             semantic.append((similarity, {k: row[k] for k in row.keys() if k != "vector"}))
                     semantic.sort(key=lambda pair: pair[0], reverse=True)
                     semantic = [row for _,row in semantic[:limit*4]]
-            # Reciprocal rank fusion avoids comparing unrelated BM25/cosine scales.
+            # Reciprocal rank fusion avoids comparing unrelated lexical/cosine scales.
             if semantic:
                 fused = {}
                 for ranking in (rows, semantic):
