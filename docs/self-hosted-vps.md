@@ -179,12 +179,36 @@ instructions despite valid source IDs. Treat answers as drafts; verify excerpts.
 
 Protect SQLite with a dedicated data disk or filesystem quota, private backups
 and alert when free space <20%; monitor DB/WAL size, pending/failed jobs,
-oldest pending age, RSS, errors and model request rate/cost. The 10,000-link
-quota is not a storage-byte quota: vectors and text can consume significant
-disk/CPU; test representative volumes and size quotas before admitting more
-accounts. Start with one trusted account. Never grant another tenant access to
-the filesystem or model logs. A missing worker leaves pending jobs; `/health`
-only reports HTTP liveness, not ingestion or provider readiness.
+oldest pending age, RSS, errors and model request rate/cost. Set the same storage
+variables on API and worker (see [README capacity table](../README.md#storage-and-query-capacity-same-api-and-worker-settings)).
+The default main SQLite cap is 512 MiB, disk reserve 128 MiB plus estimated
+write headroom, global FTS chunks 50,000, global vectors 10,000 and logical
+embedding budget 128 MiB. Estimates are conservative; new vector work is
+skipped when it cannot fit, and actual serialized bytes/count are checked
+again in the write transaction. Refresh atomically replaces the old index;
+failed text refresh retains the last good snapshot. The API reports 507
+when saving exceeds capacity. `semantic_limited` and `partial_index` identify
+partial semantic indexing; lexical candidate cap/deadline are exposed in
+`retrieval.lexical`. Legacy databases above the configured cap are not erased;
+check size before upgrade and choose capacity that fits, then reclaim disk
+only during a planned maintenance window with a verified backup. The SQLite
+main page cap does **not** limit WAL, SHM, temporary files, backups or other
+processes; the disk reserve is best-effort admission, not a filesystem quota.
+Bound the entire data directory, keep extra reserve for checkpoints/restores,
+and benchmark representative collections before increasing defaults.
+
+Use a local filesystem supporting POSIX flock (Linux/macOS; no NFS/shared
+cluster storage), and keep the database and adjacent private dispatch-lock
+folder owned by the same dedicated account. Never delete or recreate the lock
+folder while either process runs. DELETE returns 409 while a job is dispatching
+an AI request; retry after the bounded provider call. A 204 fences future
+provider dispatch by that ingestion job. It cannot revoke already-started
+network requests or provider storage, separate Q&A operations or backups.
+Test delete/refresh with your own synthetic fixture before pilot rollout.
+
+Start with one trusted account. Never grant another tenant access to filesystem
+or model logs. A missing worker leaves pending jobs; `/health` only reports HTTP
+liveness, not ingestion or provider readiness.
 
 ### 5. Consistent SQLite backup and recovery
 

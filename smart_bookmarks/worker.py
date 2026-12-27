@@ -12,7 +12,7 @@ from .knowledge import Model, process_job
 
 
 def run(settings: Settings, once=False, max_jobs=50, idle_seconds=5):
-    store = Store(settings.database)
+    store = Store(settings.database, settings.storage)
     model = Model(settings)
     if max_jobs < 1:
         raise ValueError("max_jobs must be positive")

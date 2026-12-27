@@ -64,7 +64,7 @@ async function refresh(context) {
   for (const b of data.items) {
     const li = element('li', '', list);
     link(b.title || b.url, b.url, li);
-    const state = element('span', ' • '+b.status+(b.error ? ': '+b.error : ''), li);
+    const state = element('span', ' • '+b.status+(b.error ? ': '+b.error : '')+(b.semantic_limited?' • semantic budget reached':''), li);
     state.className = 'muted';
     const tags = element('div','',li);
     for (const t of b.tags) element('span', t.name+' ('+t.source+')', tags).className = 'pill';
@@ -132,7 +132,9 @@ bind('import',async ctx=>{
 });
 function retrievalNote(r) {
   const state=r.retrieval?.semantic;
-  return state && state !== 'used' && state !== 'disabled' ? ' • Semantic search: '+state.replaceAll('_',' ') : '';
+  const lexical=r.retrieval?.lexical;
+  const semanticNote=state && state !== 'used' && state !== 'disabled' ? ' • Semantic search: '+state.replaceAll('_',' ') : '';
+  return semanticNote+(lexical && lexical !== 'used'?' • Lexical search: '+lexical.replaceAll('_',' '):'');
 }
 bind('search',async ctx=>{
   msg('Searching bookmarks…'); byId('answer').textContent=''; byId('sources').replaceChildren();

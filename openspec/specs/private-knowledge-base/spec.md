@@ -13,9 +13,12 @@ tags, including data saved by the previous MVP on upgrade. Only saved page
 content SHALL be evidence for generated or extractive answers. Lexical rankings
 MUST NOT use another account's corpus statistics. For lexical and semantic
 candidate retrieval, at most two chunks per bookmark SHALL survive each
-candidate ranking before global candidate truncation. Semantic fallback MUST be
-explicit when the configured model is unavailable, no index exists or the
-10,000-chunk exact scan limit is exceeded.
+bounded candidate ranking before final result truncation. Lexical work SHALL
+be bounded by candidate count and a deadline, with explicit partial/deadline
+metadata. Semantic fallback MUST be explicit when the configured model is
+unavailable, no index exists, ingestion has reached its budget or the
+10,000-chunk exact scan limit is exceeded. List results SHALL use a consistent
+read snapshot for bookmark and tag metadata.
 
 ### Background refresh
 HTTP refresh SHALL queue work and return 202 without fetching a site or calling
@@ -24,6 +27,23 @@ leases; a valid current lease MUST NOT be stolen. Last successful snapshots
 remain searchable when refresh fails. Query-bearing URLs SHALL remain saved
 metadata but MUST NOT be transmitted by the fetcher, including redirects or
 legacy queued links. Existing content is not retroactively erased on upgrade.
+Before each ingestion provider call the worker SHALL acquire the per-bookmark
+cross-process dispatch lock and verify its current unexpired fenced lease.
+DELETE SHALL share that lock and return conflict before removing a bookmark if
+provider dispatch is active; success MUST prevent new provider calls by that
+job. Other bookmarks SHALL remain writable while the call is active. The
+operator SHALL be warned that transmissions already initiated, separate Q&A
+requests, provider retention and backups cannot be revoked retroactively.
+
+### Capacity
+Global configurable SQLite main-file, free-disk reserve, FTS chunk and vector
+chunk/serialized-byte budgets SHALL bound new ingestion. Before dispatching
+embedding requests, check conservative capacity; recheck exact serialized
+bytes/count inside the replacement transaction, excluding the existing index
+for that bookmark. Capacity-limited vectors SHALL degrade to labeled lexical
+snapshots. Failed text admission SHALL preserve the previous snapshot. No
+schema upgrade SHALL silently erase preexisting over-budget data. OS quota and
+WAL/backup headroom are independent mandatory deployment settings.
 
 ### Website and model trust boundaries
 The public reader MUST validate every DNS answer, connect only to a validated

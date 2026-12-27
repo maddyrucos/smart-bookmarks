@@ -7,12 +7,13 @@ import json
 import math
 import logging
 import re
+import sqlite3
 from collections import Counter
 
 import httpx
 
 from .config import Settings
-from .db import Store, MAX_SEMANTIC_CHUNKS, chunk_text, normalize_tags
+from .db import Store, StorageLimit, DispatchBusy, MAX_SEMANTIC_CHUNKS, chunk_text, normalize_tags
 from .fetch import FetchError, Page, fetch_page_bounded, fetchable_url
 
 log = logging.getLogger(__name__)
@@ -130,11 +131,35 @@ def process_job(store: Store, job: dict, model: Model, fetcher=fetch_page_bounde
         page = fetcher(fetchable_url(job["url"]))
         if not page.title:
             page = Page(page.url, job["title"], page.text)
-        tags, source = generate_tags(page, model)
-        embedding = optional_embedding(model, list(chunk_text(page.text)))
-        store.finish(job, page, tags, source, embedding)
-    except FetchError as exc:
+        with store.provider_dispatch(job) as alive:
+            if not alive:
+                return
+            store.text_room(job, page)
+            tags, source = generate_tags(page, model)
+        chunks = list(chunk_text(page.text))
+        configured = bool(getattr(model, "embedding_key", None) or
+                          not isinstance(model, Model) and getattr(model, "embed", None))
+        limited = configured and not store.embedding_room(job, len(chunks))
+        embedding = None
+        if configured and not limited:
+            with store.provider_dispatch(job) as alive:
+                if not alive:
+                    return
+                embedding = optional_embedding(model, chunks)
+        store.finish(job, page, tags, source, embedding, semantic_limited=limited)
+    except (FetchError, StorageLimit) as exc:
         store.fail(job, str(exc))
+    except DispatchBusy:
+        store.fail(job, "Previous provider request still active; refresh to retry")
+    except sqlite3.OperationalError as exc:
+        if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+            try:
+                store.fail(job, "Storage budget reached; contact operator")
+            except sqlite3.Error:
+                log.warning("Storage full; failed job lease will expire")
+        else:
+            log.warning("Bookmark ingestion failed (database error)")
+            store.fail(job, "Database unavailable")
     except Exception:
         log.warning("Bookmark ingestion failed (unexpected reader/model/storage error)")
         store.fail(job, "Unexpected ingestion error")
@@ -163,7 +188,7 @@ def retrieve_sources(store, owner, question, model, *, keywords=None, content_on
         metadata["semantic"] = "limit_exceeded"
         query_vector = None
     elif count == 0:
-        metadata["semantic"] = "no_index"
+        metadata["semantic"] = "partial_index" if store.semantic_limited(owner) else "no_index"
         query_vector = None
     else:
         embedding = optional_embedding(model, [question])

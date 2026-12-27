@@ -2,6 +2,7 @@
 import asyncio
 import hmac
 import logging
+import sqlite3
 import time
 from collections import Counter
 from pathlib import Path
@@ -15,7 +16,7 @@ from pydantic import BaseModel, Field
 from starlette.responses import JSONResponse
 
 from .config import Settings
-from .db import Store, normalize_tags
+from .db import Store, StorageLimit, DispatchBusy, normalize_tags
 from .fetch import FetchError, normalize_url
 from .importer import BookmarkParser, MAX_IMPORT_BYTES
 from .knowledge import Model, answer_question, retrieve_sources
@@ -156,7 +157,7 @@ class SearchInput(BaseModel):
 
 def create_app(settings: Settings | None = None, *, model_override=None) -> FastAPI:
     settings = settings or Settings.from_env()
-    store = Store(settings.database)
+    store = Store(settings.database, settings.storage)
     model = model_override or Model(settings)
     app = FastAPI(title="Smart Bookmarks", version="0.1.0", docs_url=None, redoc_url=None)
     app.add_middleware(RequestLimits, tokens=settings.tokens)
@@ -173,6 +174,17 @@ def create_app(settings: Settings | None = None, *, model_override=None) -> Fast
     async def validation_error(_request, _error):
         # FastAPI's default validation response includes the raw invalid input.
         return JSONResponse({"detail": "Invalid request fields"}, status_code=422)
+
+    @app.exception_handler(StorageLimit)
+    async def storage_limit(_request, _error):
+        return JSONResponse({"detail": "Storage capacity reached; contact operator"}, status_code=507)
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def sqlite_failure(_request, error):
+        if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+            return JSONResponse({"detail": "Storage capacity reached; contact operator"}, status_code=507)
+        log.warning("Database operation failed")
+        return JSONResponse({"detail": "Database unavailable; retry later"}, status_code=503)
 
     def get_or_404(owner, bookmark_id, *, content=False):
         result = store.get(owner, bookmark_id, content=content)
@@ -244,8 +256,11 @@ def create_app(settings: Settings | None = None, *, model_override=None) -> Fast
 
     @app.delete("/api/bookmarks/{bookmark_id}", status_code=status.HTTP_204_NO_CONTENT)
     def delete(bookmark_id: str, owner: Annotated[str, Depends(authenticated)]):
-        if not store.delete(owner, bookmark_id):
-            raise HTTPException(404, "Bookmark not found")
+        try:
+            if not store.delete(owner, bookmark_id):
+                raise HTTPException(404, "Bookmark not found")
+        except DispatchBusy:
+            raise HTTPException(409, "Model request in progress; retry deletion shortly") from None
 
     @app.get("/api/search")
     def search(owner: Annotated[str, Depends(authenticated)], q: str = Query(min_length=1,max_length=2000)):
