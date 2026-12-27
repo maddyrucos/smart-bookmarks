@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from smart_bookmarks.app import create_app
 from smart_bookmarks.config import Settings
 from smart_bookmarks.fetch import FetchError, Page
-from smart_bookmarks.knowledge import ModelError
+from smart_bookmarks.knowledge import Model, ModelError, process_job
 
 A = {"Authorization": "Bearer " + "a" * 32}
 B = {"Authorization": "Bearer " + "b" * 32}
@@ -42,7 +42,8 @@ class ApiTests(unittest.TestCase):
             if url not in self.pages:
                 raise FetchError("No readable page")
             return self.pages[url]
-        self.app = create_app(self.settings, fetcher=fetcher, model_override=self.model)
+        self.fetcher = fetcher
+        self.app = create_app(self.settings, model_override=self.model)
         self.client = TestClient(self.app)
 
     def tearDown(self):
@@ -56,8 +57,12 @@ class ApiTests(unittest.TestCase):
 
     def ingest(self, item, headers=A):
         r = self.client.post("/api/bookmarks/"+item["id"]+"/ingest", headers=headers)
-        self.assertEqual(r.status_code,200,r.text)
-        return r.json()
+        self.assertEqual(r.status_code,202,r.text)
+        self.assertEqual(r.json()["status"],"pending")
+        store = self.app.state.store
+        owner = "alice" if headers == A else "bob"
+        process_job(store, store.claim(owner, item["id"]), self.model, self.fetcher)
+        return self.client.get("/api/bookmarks/"+item["id"], headers=headers).json()
 
     def test_api_round_trip(self):
         self.assertEqual(self.client.get("/health").status_code, 200)
@@ -124,7 +129,8 @@ class ApiTests(unittest.TestCase):
 
     def test_no_model_offline_mode(self):
         self.client.close()
-        self.app=create_app(self.settings,fetcher=lambda url:self.pages[url])
+        self.model=Model(self.settings)
+        self.app=create_app(self.settings)
         self.client=TestClient(self.app)
         item=self.add("https://example.com/python")
         row=self.ingest(item)

@@ -10,7 +10,7 @@ from smart_bookmarks.app import create_app
 from smart_bookmarks.config import Settings
 from smart_bookmarks.db import Store
 from smart_bookmarks.fetch import Page
-from smart_bookmarks.knowledge import Model, ModelError
+from smart_bookmarks.knowledge import Model, ModelError, process_job
 
 A={"Authorization":"Bearer "+"a"*32}
 B={"Authorization":"Bearer "+"b"*32}
@@ -38,8 +38,7 @@ class HybridTests(unittest.TestCase):
                     "https://example.com/b":"Automobile private other owner.",
                     "https://example.com/c":"Plant cultivation."}
         self.settings=Settings(self.path, {"a":"a"*32,"b":"b"*32})
-        self.app=create_app(self.settings,model_override=self.model,
-                            fetcher=lambda url: Page(url,"",self.texts[url]))
+        self.app=create_app(self.settings,model_override=self.model)
         self.client=TestClient(self.app)
 
     def tearDown(self):
@@ -52,7 +51,13 @@ class HybridTests(unittest.TestCase):
         return row
 
     def ingest(self,row,headers=A):
-        self.assertEqual(self.client.post("/api/bookmarks/"+row["id"]+"/ingest",headers=headers).json()["status"],"ready")
+        response = self.client.post("/api/bookmarks/"+row["id"]+"/ingest",headers=headers)
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["status"],"pending")
+        owner = "a" if headers == A else "b"
+        store = self.app.state.store
+        process_job(store, store.claim(owner,row["id"]), self.model, lambda url: Page(url,"",self.texts[url]))
+        self.assertEqual(store.get(owner,row["id"])["status"],"ready")
 
     def search(self,q,headers=A):
         return self.client.get("/api/search",headers=headers,params={"q":q}).json()["items"]
@@ -116,12 +121,9 @@ class HybridTests(unittest.TestCase):
         model=Model(Settings(self.path,{}, "http://localhost:9000/v1",None,None,"vec"))
         response=httpx.Response(200,request=httpx.Request("POST","http://localhost:9000/v1/embeddings"),
                                 json={"data":[{"index":1,"embedding":[0.,4.]},{"index":0,"embedding":[3.,0.]}]})
-        with patch("smart_bookmarks.knowledge.httpx.Client") as client:
-            client.return_value.__enter__.return_value.post.return_value=response
+        with patch.object(model, "_request_json", return_value=response.json()) as call:
             self.assertEqual(model.embed(["one","two"])[1],[[1.,0.],[0.,1.]])
-            response=httpx.Response(200,request=httpx.Request("POST","http://localhost:9000/v1/embeddings"),
-                                  json={"data":[{"index":0,"embedding":[0.,0.]}]})
-            client.return_value.__enter__.return_value.post.return_value=response
+            call.return_value = {"data":[{"index":0,"embedding":[0.,0.]}]}
             self.assertIsNone(model.embed(["one"]))
 
 

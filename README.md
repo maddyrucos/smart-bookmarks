@@ -11,7 +11,7 @@ Clone the repository and switch to the feature branch when testing this MVP:
 ```bash
 git clone https://github.com/maddyrucos/smart-bookmarks.git
 cd smart-bookmarks
-git switch feature/knowledge-base-mvp
+git switch feature/self-hosted-readiness  # or main once the readiness PR is merged
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
@@ -30,7 +30,7 @@ To use the same persistent collection across restarts, load those **same** envir
 Terminal 1 (web service):
 
 ```bash
-python -m uvicorn smart_bookmarks.app:create_app --factory --host 127.0.0.1 --port 8000
+python -m uvicorn smart_bookmarks.app:create_app --factory --host 127.0.0.1 --port 8000 --workers 1 --no-access-log --limit-concurrency 32
 ```
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000), paste the account token (the value for `igor` from the generated JSON), and connect. Add a public page URL, or use your browser's **Export bookmarks to HTML** menu and import the file. The interface supports Chrome/Chromium, Firefox and other browsers exporting Netscape bookmark HTML; folder hierarchy and browser metadata are not currently preserved. Unsupported/unsafe URL schemes are skipped; duplicate normalized URLs within the account are not imported twice.
@@ -43,7 +43,7 @@ python -m smart_bookmarks.worker
 python -m smart_bookmarks.worker --once --max-jobs 50
 ```
 
-Pending bookmarks are collected by the worker, which polls a durable SQLite-backed queue. Use **Refresh** to see ingestion results, or **Fetch / refresh** to ingest a single item immediately without a worker. Failed pages can be retried manually. Only one job may own a bookmark's ingestion lease at a time; an abandoned lease expires and can be recovered. Previous successful snapshots remain searchable if a refresh fails. Deleting a bookmark deletes its text, tags and search index.
+Pending bookmarks are collected by the worker, which polls a durable SQLite-backed queue. Use **Refresh** to see ingestion results, or **Fetch / refresh** to queue another attempt (HTTP 202). The worker is required; API requests never fetch websites. Failed pages can be retried manually. Only one job may own a bookmark's ingestion lease at a time; an abandoned lease expires and can be recovered. Previous successful snapshots remain searchable if a refresh fails. Deleting a bookmark deletes its text, tags and search index.
 
 ### Import directly from Chromium (Chrome, Edge, Brave)
 
@@ -51,9 +51,9 @@ Pending bookmarks are collected by the worker, which polls a durable SQLite-back
 2. Open `chrome://extensions` (or your browser’s equivalent), turn on **Developer mode**, choose **Load unpacked**, and select this repository’s `extension/` directory.
 3. Open Smart Bookmarks from the extensions menu. Enter the backend origin and your account token.
 4. Choose **Load bookmark preview**. Review the titles and full URLs, select the links you want to send, then choose **Import selected**. Nothing is selected by default. Allow access to your configured backend when prompted.
-5. Keep the popup open until it reports the result. The backend imports in batches, deduplicates URLs, and queues public pages for background ingestion. You can reopen the extension and repeat the import; it will not delete or overwrite existing bookmarks.
+5. Keep the popup open until it reports the result. The backend imports in batches, deduplicates URLs, and queues eligible public pages for background ingestion. You can reopen the extension and repeat the import; it will not delete or overwrite existing bookmarks.
 
-The extension requests bookmark-tree permission to display the preview and temporary permission to access the chosen backend. The browser may express that host permission more broadly than the exact port; the extension sends requests only to the exact origin you enter, refuses redirects, and attempts to revoke the permission after each import. Use HTTPS for any remote backend; local plain HTTP is allowed only on localhost and 127.0.0.1. The popup does not store backend credentials, send data until you click Import, access history/cookies/tab contents, or run background exports. Closing the popup can interrupt the import, but repeating it is safe. Sensitive URLs (including private query parameters) must be excluded by you; the importer does not infer what is confidential.
+The extension requests bookmark-tree permission to display the preview and temporary permission to access the chosen backend. The browser may express that host permission more broadly than the exact port; the extension sends requests only to the exact origin you enter, refuses redirects, and attempts to revoke the permission after each import. Use HTTPS for any remote backend; local plain HTTP is allowed only on localhost and 127.0.0.1. The popup does not store backend credentials, send data until you click Import, access history/cookies/tab contents, or run background exports. Closing the popup can interrupt the import, but repeating it is safe. Review links before import. Query-bearing URLs may be saved but are never automatically fetched (including redirects). Private tokens can also occur in paths and titles, so exclude any URL or title containing secrets, account actions, invitation/login/reset links or private content. Query parameters remain in the private database and are visible only to the owner; do not save secrets merely because fetching is blocked.
 
 This is additive, user-triggered import, not bidirectional synchronization; folder hierarchy and removal synchronization are not supported. The extension is not published to a browser store. Firefox and Safari can still use HTML export.
 
@@ -68,7 +68,7 @@ export BOOKMARKS_AI_MODEL="your-loaded-model-id"
 # export BOOKMARKS_AI_API_KEY="your-server-secret"
 ```
 
-Set these in both service and worker environments before starting them. The backend sends bookmark text to the configured model for tagging and selected excerpts for answering. Only enable a provider you trust with this private material; a local model avoids cloud API charges. The browser does not receive model credentials. Incorrect/incomplete structured responses cause a labeled extractive or heuristic fallback. A model's answer is not guaranteed factually correct: inspect its linked evidence.
+Set these in both service and worker environments before starting them. Remote model endpoints must use HTTPS. For deliberately trusted LAN HTTP (such as your own LM Studio), explicitly set `BOOKMARKS_ALLOW_INSECURE_MODEL_HTTP=1`; plaintext traffic is observable on that network. Never use that switch across the public Internet. The backend sends bookmark text to the configured model for tagging and selected excerpts for answering. Only enable a provider you trust with this private material; a local model avoids cloud API charges. The browser does not receive model credentials. Incorrect/incomplete structured responses cause a labeled extractive or heuristic fallback. A model's answer is not guaranteed factually correct: inspect its linked evidence. IDs are checked for membership; semantic entailment is not verified. Do not treat generated prose as a verified fact or instruction.
 
 ### Optional semantic and hybrid search
 
@@ -82,7 +82,7 @@ export BOOKMARKS_EMBEDDING_MODEL="your-loaded-embedding-model-id"
 
 The service and worker must use the same embedding configuration. An embedding model can be used without a chat model: answers remain extractive and tags heuristic in that case. When configured, the backend sends page text chunks to the operator-selected embedding service during ingestion and the question text during search. Use only a trusted provider; these are private data. Provider errors, invalid vectors, missing embeddings or an unconfigured endpoint fall back to FTS5. For existing bookmarks, use **Fetch / refresh** to index them under the selected model; changing models (or changing a model under the same ID) requires re-fetching/reindexing. A new endpoint/model ID never compares against vectors from an older endpoint/model ID.
 
-Hybrid retrieval combines owner-scoped FTS5 matches ranked by weighted per-document term frequency (not shared corpus statistics) with cosine-ranked embeddings (a minimum similarity of 0.35 and reciprocal rank fusion), and uses exactly the same citations pipeline for both. Vectors are stored locally in SQLite, updated atomically with the new page snapshot and removed on deletion. Manual tags update lexical search without discarding page vectors. This MVP runs an exact vector scan for up to 10,000 indexed chunks per account/model; above that limit, search uses FTS5. Semantic similarity is heuristic and not proof of relevance. For a larger public service, use an approximate-nearest-neighbor index such as pgvector and evaluate ranking against a labeled dataset.
+Hybrid retrieval combines owner-scoped FTS5 matches ranked by weighted per-document term frequency (not shared corpus statistics) with cosine-ranked embeddings (a minimum similarity of 0.35 and reciprocal rank fusion), and uses exactly the same citations pipeline for both. Vectors are stored locally in SQLite, updated atomically with the new page snapshot and removed on deletion. Manual tags update lexical search without discarding page vectors. This MVP runs an exact vector scan for up to 10,000 indexed chunks per account/model; above that limit, search uses FTS5 without sending unnecessary query embeddings. Search/ask return an explicit `retrieval.semantic` status (`used`, `disabled`, `unavailable`, `no_index`, or `limit_exceeded`) and the UI surfaces degraded retrieval. The two-chunk-per-bookmark cap is applied before global candidate truncation, so long repetitive pages do not crowd out shorter sources. Semantic similarity is heuristic and not proof of relevance. For a larger public service, use an approximate-nearest-neighbor index such as pgvector and evaluate ranking against a labeled dataset.
 
 ## How it works
 
@@ -90,7 +90,7 @@ Hybrid retrieval combines owner-scoped FTS5 matches ranked by weighted per-docum
 - Browser bookmark HTML exports are parsed without executing HTML; individual links are normalized and deduplicated.
 - A background worker fetches public HTTP(S) pages, strips scripts/styles/navigation and extracts text; no browser cookies, logged-in/private pages, JavaScript rendering or active resources.
 - SQLite stores bookmarks, fetch status/time, source URL, content, and tags with separate provenance: `manual`, `ai`, `heuristic`. A refresh replaces generated tags without overwriting manual tags.
-- FTS5 indexes overlapping text chunks plus titles and tags for lexical retrieval, scoped by account. Questions send only retrieved excerpts to the optional model; returned citation IDs must refer to the supplied evidence. When no evidence matches, the app does not ask a model to invent an answer.
+- FTS5 indexes overlapping text chunks plus titles and tags for lexical retrieval, scoped by account. The **Find bookmarks** action searches metadata for not-yet-fetched or failed links; those metadata-only results cannot become page evidence in **Ask saved content**. Questions send only retrieved excerpts to the optional model; returned citation IDs must refer to the supplied evidence. When no evidence matches, the app does not ask a model to invent an answer.
 - Source text and derived answers are untrusted; the UI inserts text using safe DOM text properties, not HTML.
 
 ## API
@@ -104,26 +104,40 @@ Requests below require `Authorization: Bearer <account-token>` and JSON bodies w
 | POST | `/api/bookmarks` | Save link, e.g. `{"url":"https://example.com","title":"Example"}` |
 | POST | `/api/import` | Import browser export, `{"html":"<!DOCTYPE NETSCAPE-Bookmark-file-1>..."}` |
 | GET | `/api/bookmarks/{id}` | Details, saved content, tags |
-| POST | `/api/bookmarks/{id}/ingest` | Ingest/re-fetch now |
+| POST | `/api/bookmarks/{id}/ingest` | Queue re-fetch; 202 pending / 409 active lease / 422 query URL |
 | PUT | `/api/bookmarks/{id}/tags` | Replace **manual** tags, `{"tags":["python","tutorial"]}` |
 | DELETE | `/api/bookmarks/{id}` | Delete bookmark, content and index |
-| GET | `/api/search?q=python` | Matching excerpts |
+| POST | `/api/search` | Find bookmarks / excerpts, `{"q":"python"}` (preferred: no query in URL) |
+| GET | `/api/search?q=python` | Legacy equivalent; disable access logging |
 | POST | `/api/ask` | Ask a question, `{"question":"What did I save about Python?"}` |
 
 Statuses: `pending`, `fetching`, `ready`, `failed`. Import is bounded (2 MiB / 2,000 distinct valid links), and each account is limited to 10,000 saved links. The JSON OpenAPI schema is at `/openapi.json`.
 
 ## Safety and scope
 
-This MVP is designed for local, trusted operators. Do not expose it directly on the Internet. Bearer tokens are provisioned by the administrator, not user registration; serve behind TLS and enforce authentication/rate limits before any wider rollout. SQLite is single-host storage, not a distributed tenant database. Keep backups private.
+This MVP is designed for local, trusted operators. Do not expose it directly on the Internet. See the [private VPS deployment and recovery guide](docs/self-hosted-vps.md) before hosting, including network-level fetch isolation, TLS/access control and SQLite backups. Bearer tokens are provisioned by the administrator, not user registration; serve behind TLS and enforce authentication/rate limits before any wider rollout. SQLite is single-host storage, not a distributed tenant database. Keep backups private.
 
-The fetcher validates URL scheme, credentials, port and host, rejects any private/link-local/loopback/reserved or unsafe IPv6 DNS answer, connects directly to a validated numeric IP (preserving TLS hostname verification), repeats validation on redirects, and caps redirects and downloaded bytes. A dedicated reader subprocess has a 17-second parent timeout including DNS, HTTP headers, body reads and extraction; socket inactivity timeouts remain an additional control. Deprecated IPv6 site-local and transition addresses are also rejected. The subprocess is not an OS security sandbox. Worker resource abuse, shared-index query timing, and unexpected network routes require network-level egress policies, quotas and stronger process/tenant isolation before a hostile multi-user deployment. No proxy environment or browser sessions are used. The application cannot access private bookmarked pages. Never import URLs with sensitive query tokens or secrets. Only ingest pages you may lawfully collect and use; respect access requirements and site terms.
+The fetcher validates URL scheme, credentials, port and host, rejects any private/link-local/loopback/reserved or unsafe IPv6 DNS answer, connects directly to a validated numeric IP (preserving TLS hostname verification), repeats validation on redirects, and caps redirects and downloaded bytes. A dedicated reader subprocess has a 17-second parent timeout including DNS, HTTP headers, body reads and extraction; socket inactivity timeouts remain an additional control. Deprecated IPv6 site-local and transition addresses are also rejected. The subprocess is not an OS security sandbox. Worker resource abuse, shared-index query timing, and unexpected network routes require network-level egress policies, quotas and stronger process/tenant isolation before a hostile multi-user deployment. No proxy environment or browser sessions are used. The application cannot access private bookmarked pages. Never import URLs or titles with secrets; query-bearing links are saved without being fetched, including query-bearing redirect targets. Path-only URLs can still be sensitive or cause actions. Only ingest pages you may lawfully collect and use; respect access requirements and site terms.
 
 Hybrid retrieval and the optional browser extension are intentionally local-first MVPs; no ANN search, learned reranker or background browser sync yet. Model prompt injection protections limit output to structured labels/claims and verified source IDs; citations alone do not prove that the model's prose is supported. A production service should add stronger evidence evaluation, user registration/session management, quotas, sandboxed egress, async distributed jobs, richer extraction/deduplication and scalable vector retrieval. Bidirectional browser extension sync can later use the same authenticated API.
+
+## Upgrade from the previous MVP
+
+Stop both API and worker, make a consistent SQLite backup (see deployment guide),
+then start the new version. Schema version 1 backfills FTS rows for bookmarks with no
+saved page text; it does not rewrite existing content, generated tags or vectors.
+The refresh API now returns 202 and needs the background worker. Existing query-bearing
+bookmarks and their previously saved content are **not** erased automatically; review
+and delete sensitive historical links or snapshots. The new reader refuses them even
+if queued by an older release. Keep a backup for rollback; do not run old and new
+workers simultaneously. A 1-process API and 1-process worker are required for admission
+limits and SQLite resource predictability.
 
 ## Test
 
 ```bash
 python -m unittest discover -s tests -v
+python scripts/smoke.py  # disposable local server/worker/backup; no external traffic
 node extension/popup.test.js
 node tests/test_ui.js
 ```

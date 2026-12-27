@@ -38,12 +38,12 @@
     <h3>Import bookmarks</h3>
     <input id="file" type="file" accept=".html,.htm,text/html">
     <button id="import">Import browser HTML export</button>
-    <p class="muted">Imported links become pending. Run the ingestion worker for automatic processing, or choose Fetch on any item below.</p>
+    <p class="muted">Only import links safe to fetch without credentials. URLs with query parameters are saved but never fetched. Run the worker to process pending bookmarks.</p>
   </section>
   <section>
     <h2>Ask your knowledge base</h2>
     <textarea id="question" rows="3" placeholder="What do my saved pages say about…?"></textarea>
-    <button id="ask">Ask</button>
+    <button id="search">Find bookmarks</button> <button id="ask">Ask saved content</button>
     <p id="mode" class="muted"></p><div id="answer"></div><ol id="sources"></ol>
   </section>
   <section>

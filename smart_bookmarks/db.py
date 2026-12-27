@@ -12,7 +12,7 @@ from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 
-from .fetch import Page
+from .fetch import Page, fetchable_url, FetchError
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bookmarks (
@@ -53,6 +53,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(
 );
 """
 MAX_OWNER_BOOKMARKS = 10_000
+MAX_SEMANTIC_CHUNKS = 10_000
 
 
 def normalize_tags(tags: list[str]) -> list[str]:
@@ -97,6 +98,16 @@ class Store:
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            # Backfill metadata-only bookmarks from the preceding MVP; this is
+            # idempotent and transactional under concurrent service/worker startup.
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
+                conn.execute("""INSERT INTO chunks(bookmark_id,heading,body,tags)
+                    SELECT b.id,b.title,'',COALESCE((SELECT group_concat(t.name,' ') FROM tags t
+                        WHERE t.bookmark_id=b.id),'')
+                    FROM bookmarks b WHERE COALESCE(b.content,'')=''
+                      AND b.id NOT IN (SELECT bookmark_id FROM chunks)""")
+                conn.execute("PRAGMA user_version=1")
 
     @contextmanager
     def connect(self):
@@ -128,6 +139,12 @@ class Store:
                 bookmark_id = uuid.uuid4().hex
                 conn.execute("INSERT INTO bookmarks(id,owner,url,title,created_at) VALUES(?,?,?,?,?)",
                              (bookmark_id, owner, url, title, time.time()))
+                try:
+                    fetchable_url(url)
+                except FetchError as exc:
+                    conn.execute("UPDATE bookmarks SET status='failed',error=? WHERE id=?", (str(exc), bookmark_id))
+                conn.execute("INSERT INTO chunks(bookmark_id,heading,body,tags) VALUES (?,?,?,?)",
+                             (bookmark_id, title, "", ""))
                 count += 1
                 inserted.append(self._display(conn, bookmark_id, owner))
             return inserted, existing
@@ -183,6 +200,21 @@ class Store:
             conn.execute("DELETE FROM chunks WHERE bookmark_id=?", (bookmark_id,))
             conn.execute("DELETE FROM bookmarks WHERE id=? AND owner=?", (bookmark_id, owner))
             return True
+
+    def requeue(self, owner: str, bookmark_id: str):
+        """Schedule refresh; never fetch or call a model in the request thread."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = self._display(conn, bookmark_id, owner)
+            if row is None:
+                return None
+            fetchable_url(row["url"])
+            cur = conn.execute("""UPDATE bookmarks SET status='pending',error=NULL,lease_id=NULL,lease_until=NULL
+                WHERE id=? AND owner=? AND (status!='fetching' OR lease_until<?)""",
+                               (bookmark_id, owner, time.time()))
+            if not cur.rowcount:
+                return False
+            return self._display(conn, bookmark_id, owner)
 
     def claim(self, owner=None, bookmark_id=None, *, retry=False):
         """Reserve exactly one job; expired leases may be recovered by other workers."""
@@ -245,13 +277,19 @@ class Store:
     def _reindex(self, conn, bookmark_id: str):
         row = conn.execute("SELECT title,content FROM bookmarks WHERE id=?", (bookmark_id,)).fetchone()
         conn.execute("DELETE FROM chunks WHERE bookmark_id=?", (bookmark_id,))
-        if not row or not row["content"]:
+        if not row:
             return
         tags = " ".join(t[0] for t in conn.execute("SELECT name FROM tags WHERE bookmark_id=?", (bookmark_id,)))
         conn.executemany("INSERT INTO chunks(bookmark_id,heading,body,tags) VALUES (?,?,?,?)",
-                         [(bookmark_id, row["title"], chunk, tags) for chunk in chunk_text(row["content"])])
+                         [(bookmark_id, row["title"], chunk, tags) for chunk in (list(chunk_text(row["content"])) if row["content"] else [""])])
 
-    def retrieve(self, owner: str, question: str, limit: int = 6, embedding=None):
+    def semantic_count(self, owner, model) -> int:
+        with self.connect() as conn:
+            return conn.execute("""SELECT count(*) FROM embeddings e JOIN bookmarks b ON e.bookmark_id=b.id
+                WHERE b.owner=? AND e.model=?""", (owner, model)).fetchone()[0]
+
+    def retrieve(self, owner: str, question: str, limit: int = 6, embedding=None, *, content_only=False,
+                 retrieval=None):
         # Quote FTS terms instead of interpolating user-controlled operators.
         tokens = list(dict.fromkeys(re.findall(r"[^\W_]+", question.casefold())))[:24]
         tokens = [t for t in tokens if len(t) > 1]
@@ -271,11 +309,17 @@ class Store:
             conn.create_function("owner_lexical_score", 3, lexical_score, deterministic=True)
             conn.execute("BEGIN")
             rows = conn.execute(
-                """SELECT b.id,b.url,b.final_url,b.title,b.fetched_at,c.body
-                   FROM chunks c JOIN bookmarks b ON c.bookmark_id=b.id
-                   WHERE chunks MATCH ? AND b.owner=?
-                   ORDER BY owner_lexical_score(c.heading,c.body,c.tags) DESC, b.id,c.rowid LIMIT ?""",
-                (query, owner, limit * 4)).fetchall() if tokens else []
+                """WITH scored AS (
+                       SELECT b.id,b.url,b.final_url,b.title,b.fetched_at,b.status,c.body,c.rowid AS chunk_id,
+                              owner_lexical_score(c.heading,c.body,c.tags) AS score
+                       FROM chunks c JOIN bookmarks b ON c.bookmark_id=b.id
+                       WHERE chunks MATCH ? AND b.owner=? AND (?=0 OR c.body!='')
+                   ), diverse AS (
+                       SELECT *,row_number() OVER (PARTITION BY id ORDER BY score DESC,chunk_id) AS doc_rank
+                       FROM scored
+                   ) SELECT id,url,final_url,title,fetched_at,status,body FROM diverse
+                   WHERE doc_rank<=2 ORDER BY score DESC,id,chunk_id LIMIT ?""",
+                (query, owner, int(content_only), limit * 4)).fetchall() if tokens else []
             semantic = []
             if embedding:
                 model, query_vector = embedding
@@ -284,9 +328,11 @@ class Store:
                 count = conn.execute(
                     """SELECT count(*) FROM embeddings e JOIN bookmarks b ON e.bookmark_id=b.id
                        WHERE b.owner=? AND e.model=?""", (owner, model)).fetchone()[0]
-                if count <= 10000:
+                if retrieval is not None:
+                    retrieval["semantic"] = "limit_exceeded" if count > MAX_SEMANTIC_CHUNKS else ("used" if count else "no_index")
+                if count <= MAX_SEMANTIC_CHUNKS:
                     vectors = conn.execute(
-                        """SELECT b.id,b.url,b.final_url,b.title,b.fetched_at,e.body,e.vector
+                        """SELECT b.id,b.url,b.final_url,b.title,b.fetched_at,b.status,e.body,e.vector
                            FROM embeddings e JOIN bookmarks b ON e.bookmark_id=b.id
                            WHERE b.owner=? AND e.model=?""", (owner, model))
                     for row in vectors:
@@ -296,8 +342,17 @@ class Store:
                         similarity = sum(a*b for a,b in zip(vector, query_vector))
                         if math.isfinite(similarity) and similarity >= 0.35:
                             semantic.append((similarity, {k: row[k] for k in row.keys() if k != "vector"}))
-                    semantic.sort(key=lambda pair: pair[0], reverse=True)
-                    semantic = [row for _,row in semantic[:limit*4]]
+                    semantic.sort(key=lambda pair: (-pair[0], pair[1]["id"], pair[1]["body"]))
+                    counts = Counter()
+                    diverse = []
+                    for _, row in semantic:
+                        if counts[row["id"]] >= 2:
+                            continue
+                        diverse.append(row)
+                        counts[row["id"]] += 1
+                        if len(diverse) >= limit*4:
+                            break
+                    semantic = diverse
             # Reciprocal rank fusion avoids comparing unrelated lexical/cosine scales.
             if semantic:
                 fused = {}

@@ -71,8 +71,8 @@ async function refresh(context) {
     const controls = element('div','',li);
     controls.className='actions';
     action('Fetch / refresh', controls, context, async ctx => {
-      msg('Fetching…'); await api(ctx, '/bookmarks/'+b.id+'/ingest','POST');
-      await refresh(ctx); assertCurrent(ctx); msg('Fetch finished.');
+      msg('Scheduling fetch…'); await api(ctx, '/bookmarks/'+b.id+'/ingest','POST');
+      await refresh(ctx); assertCurrent(ctx); msg('Fetch queued. Run the worker and refresh to see results.');
     });
     action('Edit manual tags', controls, context, async ctx => {
       const current=b.tags.filter(t=>t.source==='manual').map(t=>t.name).join(', ');
@@ -94,7 +94,7 @@ function bind(id, fn) {
 function clearPrivateView(){
   byId('bookmarks').replaceChildren();byId('sources').replaceChildren();byId('answer').textContent='';byId('mode').textContent='';byId('page').textContent='';
   byId('question').value='';byId('url').value='';byId('title').value='';byId('file').value='';
-  for (const id of ['refresh','add','import','ask']) byId(id).disabled=false;
+  for (const id of ['refresh','add','import','ask','search']) byId(id).disabled=false;
   for (const id of ['prev','next']) byId(id).disabled=true;
 }
 function switchAccount(token) {
@@ -130,11 +130,30 @@ bind('import',async ctx=>{
   await refresh(ctx);assertCurrent(ctx);
   msg('Imported '+r.created+'; existing '+r.existing+'; invalid '+r.invalid+'.');
 });
+function retrievalNote(r) {
+  const state=r.retrieval?.semantic;
+  return state && state !== 'used' && state !== 'disabled' ? ' • Semantic search: '+state.replaceAll('_',' ') : '';
+}
+bind('search',async ctx=>{
+  msg('Searching bookmarks…'); byId('answer').textContent=''; byId('sources').replaceChildren();
+  const r=await api(ctx,'/search','POST',{q:byId('question').value});
+  assertCurrent(ctx);
+  byId('mode').textContent='Bookmark matches'+retrievalNote(r);
+  byId('answer').textContent=r.items.length?'':'No matching bookmarks.';
+  const displayed=new Set();
+  for(const s of r.items){
+    if(displayed.has(s.id))continue;
+    displayed.add(s.id);
+    const li=element('li','',byId('sources')); link(s.title||s.url,s.url,li);
+    element('p',s.body||'Bookmark metadata only; no saved page text.',li).className='muted';
+  }
+  msg('Search complete.');
+});
 bind('ask',async ctx=>{
   msg('Searching saved content…'); byId('answer').textContent=''; byId('sources').replaceChildren();
   const r=await api(ctx,'/ask','POST',{question:byId('question').value});
   assertCurrent(ctx);
-  byId('mode').textContent='Mode: '+r.mode;byId('answer').textContent=r.answer;
+  byId('mode').textContent='Mode: '+r.mode+retrievalNote(r)+(r.mode==='ai'?' • Verify claims against excerpts.':'');byId('answer').textContent=r.answer;
   for(const s of r.sources){const li=element('li','',byId('sources'));li.value=s.id;link(s.title||s.url,s.url,li);element('p',s.excerpt,li).className='muted';}
   msg('Search complete.');
 });

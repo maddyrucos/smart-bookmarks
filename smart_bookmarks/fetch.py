@@ -81,6 +81,18 @@ def normalize_url(value: str) -> str:
     return urlunsplit((scheme, host, path, query, ""))
 
 
+def fetchable_url(value: str) -> str:
+    """Save query-bearing URLs, but never transmit their query to a website.
+
+    There is no reliable way to distinguish innocuous parameters from bearer
+    credentials, one-time links or side-effecting actions.
+    """
+    url = normalize_url(value)
+    if urlsplit(url).query:
+        raise FetchError("URL has query parameters; saved without automatic fetching")
+    return url
+
+
 def _check_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
     if (not ip.is_global or ip.is_multicast or ip.is_loopback or ip.is_link_local
             or ip.is_reserved or ip.is_unspecified):
@@ -186,7 +198,7 @@ def extract_text(data: str, mime: str, url: str) -> Page:
 
 
 def fetch_page(value: str) -> Page:
-    url = normalize_url(value)
+    url = fetchable_url(value)
     deadline = time.monotonic() + TOTAL_TIMEOUT
     for _ in range(MAX_REDIRECTS + 1):
         parts = urlsplit(url)
@@ -221,7 +233,7 @@ def fetch_page(value: str) -> Page:
                 dest = resp.getheader("Location")
                 if not dest:
                     raise FetchError("Invalid redirect")
-                url = normalize_url(urljoin(url, dest))
+                url = fetchable_url(urljoin(url, dest))
                 continue
             if resp.status != 200:
                 raise FetchError(f"Website returned HTTP {resp.status}")
@@ -269,12 +281,13 @@ def fetch_page_bounded(value: str) -> Page:
     trickling response headers. A hard parent deadline covers both; the child
     receives only a validated URL on stdin, not account/model credentials.
     """
-    normalize_url(value)
+    value = fetchable_url(value)
     try:
         result = subprocess.run(
             [sys.executable, "-m", "smart_bookmarks.fetch"],
             input=value, text=True, encoding="utf-8", capture_output=True,
-            env={k: v for k, v in os.environ.items() if not k.startswith("BOOKMARKS_")},
+            env={k: v for k, v in os.environ.items() if k in
+                 {"PATH", "LANG", "LC_ALL", "LC_CTYPE", "SYSTEMROOT", "WINDIR"}},
             timeout=TOTAL_TIMEOUT + 2, check=False,
         )
         if result.returncode:
