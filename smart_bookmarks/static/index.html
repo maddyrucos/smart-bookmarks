@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Bookmarks</title>
+  <style>
+    :root{color-scheme:light dark;font:16px system-ui,sans-serif}
+    body{max-width:900px;margin:2rem auto;padding:0 1rem}
+    h1{margin-bottom:.2em} h2{margin-top:0}
+    section{border:1px solid #8886;border-radius:12px;padding:1rem;margin:1rem 0}
+    input,button,textarea{font:inherit;padding:.45rem;margin:.25rem 0;max-width:100%;box-sizing:border-box}
+    input[type=url],input[type=text],input[type=password],textarea{width:100%}
+    button{cursor:pointer}
+    li{margin:.75rem 0}
+    .muted{opacity:.75;font-size:.9em}
+    .actions{display:flex;gap:.5rem;flex-wrap:wrap}
+    .pill{display:inline-block;border:1px solid #8886;border-radius:20px;padding:2px 8px;margin:3px;font-size:.8rem}
+    #answer{white-space:pre-wrap;overflow-wrap:anywhere}
+    #message{min-height:1.5em}
+    a{overflow-wrap:anywhere}
+  </style>
+</head>
+<body>
+  <header><h1>Smart Bookmarks</h1><p class="muted">Your private, searchable reading library</p></header>
+  <section>
+    <h2>Connect to your library</h2>
+    <label>Account token <input id="token" type="password" autocomplete="off"></label>
+    <button id="connect">Connect</button> <button id="disconnect">Disconnect</button>
+    <p class="muted">The token remains in this page's memory, not browser storage.</p>
+    <div id="message" role="status"></div>
+  </section>
+  <section>
+    <h2>Save a bookmark</h2>
+    <label>Public web page URL <input id="url" type="url" placeholder="https://example.com/article"></label>
+    <label>Title (optional) <input id="title" type="text"></label>
+    <button id="add">Add to library</button>
+    <h3>Import bookmarks</h3>
+    <input id="file" type="file" accept=".html,.htm,text/html">
+    <button id="import">Import browser HTML export</button>
+    <p class="muted">Only import links safe to fetch without credentials. URLs with query parameters are saved but never fetched. Run the worker to process pending bookmarks.</p>
+  </section>
+  <section>
+    <h2>Ask your knowledge base</h2>
+    <textarea id="question" rows="3" placeholder="What do my saved pages say about…?"></textarea>
+    <button id="search">Find bookmarks</button> <button id="ask">Ask saved content</button>
+    <p id="mode" class="muted"></p><div id="answer"></div><ol id="sources"></ol>
+  </section>
+  <section>
+    <h2>Your bookmarks</h2>
+    <button id="refresh">Refresh</button> <button id="prev">Previous</button> <button id="next">Next</button>
+    <p id="page" class="muted"></p><ul id="bookmarks"></ul>
+  </section>
+  <script src="/app.js" defer></script>
+</body>
+</html>
