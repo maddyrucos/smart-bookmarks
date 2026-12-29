@@ -42,7 +42,7 @@ python -m smart_bookmarks.worker
 python -m smart_bookmarks.worker --once --max-jobs 50
 ```
 
-The library has compact bookmark rows, tag and status badges, light/dark system themes and a separate Ask & search panel. Filters apply to the currently loaded page; **Find bookmarks** searches the collection. Tag colors and tooltips distinguish manual, AI and heuristic tags.
+The library has compact bookmark rows, tag and status badges, light/dark system themes and a separate Ask & search panel. On mobile, use the floating AI button in the lower-right corner to open the panel without scrolling past the library. Filters apply to the currently loaded page; **Find bookmarks** searches the collection. Tag colors and tooltips distinguish manual, AI and heuristic tags.
 
 Pending bookmarks are collected by the worker, which polls a durable SQLite-backed queue. Use **Refresh** to see ingestion results, or **Fetch / refresh** to queue another attempt (HTTP 202). The worker is required; API requests never fetch websites. Failed pages can be retried manually. Only one job may own a bookmark's ingestion lease at a time; an abandoned lease expires and can be recovered. Previous successful snapshots remain searchable if a refresh fails. Deleting a bookmark deletes its text, tags and search index. A successful DELETE (204) fences future model calls from that ingestion job even if a fetch is still returning. If a model call is currently in progress, DELETE returns 409 and must be retried; no SQLite writer lock is held during the call. Already-started transmissions, independent Q&A requests, provider logs and backups cannot be retroactively revoked. Run both processes under the same dedicated account on one local POSIX filesystem.
 

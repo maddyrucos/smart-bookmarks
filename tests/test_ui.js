@@ -10,10 +10,15 @@ function deferred() {
   return {promise,resolve};
 }
 function node(id="") {
-  return {id,disabled:false,value:"",textContent:"",files:[],children:[],
-    appendChild(child) {this.children.push(child);},
+  return {id,disabled:false,value:"",textContent:"",files:[],children:[],open:false,parentNode:null,
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.children=child.parentNode.children.filter(c=>c!==child);
+      this.children.push(child); child.parentNode=this;
+    },
+    showModal() {this.open=true;},
+    close() {this.open=false; this.onclose?.();},
     focus() {}, setAttribute(name,value) {this[name]=value;},
-    replaceChildren() {this.children=[];}};
+    replaceChildren() {this.children.forEach(c=>c.parentNode=null);this.children=[];}};
 }
 function harness(respond = null) {
   const nodes = new Map(), calls = [];
@@ -21,8 +26,10 @@ function harness(respond = null) {
     if (!nodes.has(id)) nodes.set(id,node(id));
     return nodes.get(id);
   };
+  const media={matches:false,addEventListener(name,fn){this.change=fn;}};
+  get("knowledge-slot").appendChild(get("knowledge"));
   const ctx = vm.createContext({document:{getElementById:get,createElement:()=>node()},
-    URL, window:{confirm:()=>true,prompt:()=>null}, fetch:async (url,options)=>{
+    URL, window:{confirm:()=>true,prompt:()=>null,matchMedia:()=>media}, fetch:async (url,options)=>{
       calls.push({url,...options});
       if (respond) { const result=await respond(url,options); if (result) return result; }
       return {ok:true,status:200,json:async()=>url==="/api/import" ?
@@ -30,13 +37,31 @@ function harness(respond = null) {
         {mode:"ai",answer:"reply",sources:[]} : {items:[]}};
     }});
   vm.runInContext(fs.readFileSync(path.join(__dirname,"../smart_bookmarks/static/app.js"),"utf8"),ctx);
-  return {get,calls};
+  return {get,calls,media};
 }
 
 (async()=>{
-  const {get,calls}=harness();
+  const {get,calls,media}=harness();
+  assert.equal(get("knowledge-launcher").disabled,true);
+  media.matches=true;
+  get("knowledge-launcher").onclick();
+  assert.equal(get("knowledge-dialog").open,false);
   get("token").value="A";
   await get("connect").onclick();
+  assert.equal(get("knowledge-launcher").disabled,false);
+  get("knowledge-launcher").onclick();
+  assert.equal(get("knowledge").parentNode,get("knowledge-dialog"));
+  assert.equal(get("knowledge-dialog").open,true);
+  assert.equal(get("knowledge-launcher")["aria-expanded"],"true");
+  get("question").value="Same-session question";
+  get("knowledge-close").onclick();
+  assert.equal(get("knowledge").parentNode,get("knowledge-slot"));
+  assert.equal(get("knowledge-launcher")["aria-expanded"],"false");
+  assert.equal(get("question").value,"Same-session question");
+  get("knowledge-launcher").onclick();
+  media.matches=false;media.change();
+  assert.equal(get("knowledge-dialog").open,false);
+  assert.equal(get("knowledge").parentNode,get("knowledge-slot"));
   const read=deferred();
   get("file").files=[{size:16,text:()=>read.promise}];
   const pending=get("import").onclick();
@@ -93,12 +118,18 @@ function harness(respond = null) {
   u("status-filter").value="pending";u("status-filter").oninput();
   assert.equal(u("bookmarks").children.length,0);
   assert.equal(u("empty").textContent,"No matches on this page.");
+  ui.media.matches=true;
+  u("knowledge-launcher").onclick();
+  assert.equal(u("knowledge-dialog").open,true);
   u("question").value="Python concurrency";
   const oldAnswer=u("ask").onclick();
   assert.equal(u("search").disabled,true);
   await u("search").onclick();
   assert.equal(ui.calls.filter(c=>c.url==="/api/search").length,0);
   u("disconnect").onclick();
+  assert.equal(u("knowledge-dialog").open,false);
+  assert.equal(u("knowledge-launcher").disabled,true);
+  assert.equal(u("knowledge").parentNode,u("knowledge-slot"));
   u("token").value="B";await u("connect").onclick();
   waiting.resolve({ok:true,status:200,json:async()=>({mode:"ai",answer:"PRIVATE_ANSWER",sources:[]})});
   await oldAnswer;
@@ -108,5 +139,5 @@ function harness(respond = null) {
   assert.equal(u("status-filter").value,"");
   assert.equal(u("question").value,"");
   assert.equal(u("ask").disabled,false);
-  console.log("UI account-switch, filter, login and stale-answer regression tests passed.");
+  console.log("UI account-switch, filter, login, mobile sheet and stale-answer regression tests passed.");
 })().catch(err=>{console.error(err);process.exitCode=1;});

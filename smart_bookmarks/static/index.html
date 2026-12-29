@@ -67,6 +67,18 @@
     .card {background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);min-width:0}
     .columns {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(290px,1fr);gap:22px;align-items:start}
     .side {display:grid;gap:18px;min-width:0}
+    #knowledge-slot {min-width:0}
+    #knowledge-launcher,.sheet-close {display:none}
+    .knowledge-sheet {
+      border:1px solid var(--line);border-radius:18px;background:var(--surface);
+      color:var(--ink);padding:0;max-width:none;box-shadow:0 12px 40px #14281e35;
+    }
+    .knowledge-sheet::backdrop {background:#14281e70}
+    html:has(#knowledge-dialog[open]) {overflow:hidden;overscroll-behavior:none}
+    .knowledge-sheet .card {border:0;box-shadow:none;border-radius:0}
+    .knowledge-sheet .panel-head {position:sticky;top:0;background:var(--surface);z-index:1}
+    .knowledge-sheet .sheet-close {display:grid;place-items:center;min-width:44px;min-height:44px;padding:8px}
+    .sheet-close svg {width:20px;height:20px}
     .panel-head {display:flex;gap:10px;justify-content:space-between;align-items:center;padding:18px 20px;border-bottom:1px solid var(--line)}
     .toolbar {display:flex;gap:10px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line)}
     .toolbar input {flex:1}
@@ -131,7 +143,28 @@
       .account.connected .account-heading {margin:0}
       .account.connected button {width:auto}
       .account .muted {margin-top:6px}
-      main {padding:24px 12px}
+      main {padding:24px 12px calc(92px + env(safe-area-inset-bottom, 0px))}
+      #knowledge-slot,.nav-knowledge {display:none}
+      #knowledge-launcher {
+        display:grid;place-items:center;position:fixed;z-index:5;
+        bottom:calc(18px + env(safe-area-inset-bottom, 0px));
+        right:calc(18px + env(safe-area-inset-right, 0px));
+        width:60px;height:60px;padding:0;border-radius:50%;
+        background:var(--accent);border:1px solid var(--accent);color:var(--on-accent);
+        box-shadow:0 5px 18px #172e2350;
+      }
+      #knowledge-launcher:hover:not(:disabled) {background:var(--accent-hover);border-color:var(--accent-hover)}
+      #knowledge-launcher:disabled {display:none}
+      #knowledge-launcher svg {width:32px;height:32px}
+      .knowledge-sheet {
+        position:fixed;inset:auto 10px 10px;margin:0;
+        width:calc(100% - 20px);
+        bottom:calc(10px + env(safe-area-inset-bottom, 0px));
+        max-height:85vh;max-height:85dvh;
+        overflow:auto;overscroll-behavior:contain;
+      }
+      .knowledge-sheet .body {padding-bottom:calc(20px + env(safe-area-inset-bottom, 0px))}
+      .knowledge-sheet textarea {min-height:95px}
       .page-header {padding:0 4px;margin-bottom:16px}
       .columns,.side {grid-template-columns:minmax(0,1fr);gap:14px}
       .panel-head,.body,.bookmark,.toolbar,.pagination {padding-inline:14px}
@@ -154,7 +187,7 @@
       </a>
       <nav aria-label="Library navigation">
         <a class="nav-link" href="#library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 4v16"/></svg> Library</a>
-        <a class="nav-link" href="#knowledge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z"/></svg> Ask &amp; search</a>
+        <a class="nav-link nav-knowledge" href="#knowledge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z"/></svg> Ask &amp; search</a>
         <a class="nav-link" href="#save"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add &amp; import</a>
       </nav>
       <div id="account" class="account">
@@ -185,15 +218,19 @@
           <footer class="pagination"><span id="page" class="muted" aria-live="polite"></span><div class="actions"><button id="prev" disabled>Previous</button><button id="next" disabled>Next</button></div></footer>
         </section>
         <div class="side">
-          <section id="knowledge" class="card" aria-labelledby="knowledge-title">
-            <div class="panel-head"><h2 id="knowledge-title">Ask &amp; search</h2></div>
+          <div id="knowledge-slot"><section id="knowledge" class="card" aria-labelledby="knowledge-title">
+            <div class="panel-head"><h2 id="knowledge-title">Ask &amp; search</h2>
+              <button id="knowledge-close" class="sheet-close" type="button" aria-label="Close knowledge panel">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
             <div class="body">
               <label for="question">Question or search</label>
               <textarea id="question" rows="3" maxlength="2000" placeholder="What are you looking for?" disabled></textarea>
               <div class="split"><button id="search" disabled>Find bookmarks</button><button id="ask" class="primary" disabled>Ask saved content</button></div>
               <p id="mode" role="status"></p><div id="answer" aria-live="polite"></div><ol id="sources" aria-label="Sources and matches"></ol>
             </div>
-          </section>
+          </section></div>
           <section id="save" class="card add-panel" aria-labelledby="save-title">
             <div class="panel-head"><h2 id="save-title">Add bookmark</h2></div>
             <div class="body">
@@ -213,6 +250,14 @@
       </div>
     </main>
   </div>
+  <button id="knowledge-launcher" type="button" aria-label="Ask your knowledge base" aria-haspopup="dialog" aria-controls="knowledge-dialog" aria-expanded="false" disabled>
+    <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M7.5 5.5h11.5a1 1 0 0 1 1 1v18l-6.25-3.5L7.5 24.5V6.5a1 1 0 0 1 1-1z"/>
+      <path d="m24 3 1.5 4.5L30 9l-4.5 1.5L24 15l-1.5-4.5L18 9l4.5-1.5z" fill="var(--accent)"/>
+      <path d="m12 13 2 2 4-4"/>
+    </svg>
+  </button>
+  <dialog id="knowledge-dialog" class="knowledge-sheet" aria-labelledby="knowledge-title"></dialog>
   <script src="/app.js" defer></script>
 </body>
 </html>

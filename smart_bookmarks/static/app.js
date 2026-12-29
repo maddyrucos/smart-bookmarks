@@ -8,7 +8,47 @@ let refreshSequence = 0;
 let queryBusy = false;
 const limit = 30;
 const msg = s => byId('message').textContent = s;
-const privateControls = ['refresh','add','import','ask','search','filter','status-filter','url','title','file','question'];
+const privateControls = ['refresh','add','import','ask','search','filter','status-filter','url','title','file','question','knowledge-launcher'];
+// Move the one existing panel instead of keeping a second copy of private
+// drafts/results. The native modal provides focus containment and Escape.
+const mobileLayout = window.matchMedia('(max-width: 720px)');
+const knowledgeDialog = byId('knowledge-dialog');
+const knowledgePanel = byId('knowledge');
+const knowledgeSlot = byId('knowledge-slot');
+const launcher = byId('knowledge-launcher');
+function returnKnowledgePanel() {
+  if (knowledgePanel.parentNode === knowledgeDialog) knowledgeSlot.appendChild(knowledgePanel);
+  launcher.setAttribute('aria-expanded','false');
+}
+function closeKnowledgePanel() {
+  if (knowledgeDialog.open) knowledgeDialog.close();
+  returnKnowledgePanel();
+}
+launcher.onclick = () => {
+  if (!connected || !mobileLayout.matches || knowledgeDialog.open) return;
+  knowledgeDialog.appendChild(knowledgePanel);
+  knowledgeDialog.showModal();
+  launcher.setAttribute('aria-expanded','true');
+  byId('question').focus({preventScroll:true});
+};
+byId('knowledge-close').onclick = closeKnowledgePanel;
+knowledgeDialog.onclose = () => {
+  if (knowledgeDialog.open) return;
+  returnKnowledgePanel();
+  if (connected && mobileLayout.matches) launcher.focus({preventScroll:true});
+};
+knowledgeDialog.onclick = event => {
+  if (event.target !== knowledgeDialog || !knowledgeDialog.open) return;
+  const r = knowledgeDialog.getBoundingClientRect();
+  if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom)
+    closeKnowledgePanel();
+};
+mobileLayout.addEventListener('change', () => {
+  if (!mobileLayout.matches && knowledgeDialog.open) {
+    closeKnowledgePanel();
+    if (connected) byId('question').focus({preventScroll:true});
+  }
+});
 
 function assertCurrent(context) {
   if (context !== activeSession) throw new Error('Account changed; request ignored.');
@@ -159,6 +199,7 @@ function clearPrivateView(){
   byId('empty').hidden=false;byId('empty').textContent='Connect to view your bookmarks.';
 }
 function switchAccount(token) {
+  closeKnowledgePanel();
   activeSession = Object.freeze({token});
   offset=0; pageItems=[]; ++refreshSequence; queryBusy=false;
   clearPrivateView();

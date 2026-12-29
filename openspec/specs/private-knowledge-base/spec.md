@@ -76,6 +76,12 @@ erasure/retention, distributed quotas and ANN are out of MVP scope.
 The self-hosted web UI SHALL provide a responsive bookmark library with
 compact status and tag provenance, save/import controls, and a distinct
 search/answer panel with visible source excerpts and degraded retrieval modes.
+On small screens, a fixed bottom-right AI launcher SHALL open the same panel
+as a native accessible modal rather than putting it after the bookmark list.
+The launcher is available only for a connected account. Closing and reopening
+retains the current session's question and response; Escape, explicit close,
+and switching to the desktop layout return the panel without duplicate DOM
+or private state. Account changes close it and clear all private content.
 Local title/URL/tag and status filters MUST be explicitly scoped to the loaded
 page; full collection search continues through the authenticated POST API.
 The interface SHALL remain usable in light and dark system themes and via
