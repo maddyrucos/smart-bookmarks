@@ -45,7 +45,8 @@ function harness(respond = null) {
   read.resolve("A_PRIVATE_EXPORT");
   await pending;
   assert.equal(calls.filter(c=>c.url==="/api/import").length,0,"old private file must never be posted after switch");
-  assert.equal(get("message").textContent,"Connected.","stale operation must not overwrite current account status");
+  assert.equal(get("message").textContent,"","stale operation must not overwrite current account message");
+  assert.equal(get("session-state").textContent,"Connected");
   get("file").files=[{size:16,text:async()=>"B_PUBLIC_FILE"}];
   await get("import").onclick();
   const imports=calls.filter(c=>c.url==="/api/import");

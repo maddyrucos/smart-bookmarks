@@ -30,7 +30,12 @@ def main():
         for url, title, tags in reversed(fixtures):
             item, _ = store.add("owner", url, title)
             if tags:
-                text = title + ". Python async I/O uses coroutines and tasks to perform network operations concurrently."
+                text = {
+                    "Python asyncio — asynchronous I/O": "Python async I/O uses coroutines and tasks to perform network operations concurrently. Await lets other tasks run while an operation is pending.",
+                    "SQLite FTS5 — Full-Text Search": "FTS5 indexes text for efficient full-text search. Queries can match phrases, prefixes, and column filters.",
+                    "WCAG 2.2 Quick Reference": "Web accessibility includes keyboard navigation, adequate contrast, and clear focus indicators.",
+                    "Tree-sitter: parsing source code": "Tree-sitter builds a concrete syntax tree and can update it incrementally as source files change.",
+                }[title]
                 assert store.finish(store.claim("owner", item["id"]), Page(url, title, text), tags, "heuristic")
                 if "Python" in title:
                     store.set_manual_tags("owner", item["id"], ["reading"])

@@ -144,6 +144,7 @@ function setConnectionUI(state) {
   connected = state === 'connected';
   byId('session-state').textContent = connected ? 'Connected' : state === 'connecting' ? 'Connecting…' : 'Not connected';
   byId('session-dot').className = connected ? 'dot connected' : 'dot';
+  byId('account').className = connected ? 'account connected' : 'account';
   byId('connect-fields').hidden = connected;
   byId('connect').disabled = state === 'connecting';
   byId('token').disabled = state === 'connecting';
@@ -172,7 +173,7 @@ byId('connect').onclick=async()=>{
   msg('Connecting…');
   try {
     await refresh(context); assertCurrent(context);
-    setConnectionUI('connected'); msg('Connected.');
+    setConnectionUI('connected'); msg('');
   } catch(e) {
     if(context===activeSession) { switchAccount(''); msg(e.message); }
   }

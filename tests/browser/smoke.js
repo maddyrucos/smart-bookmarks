@@ -7,7 +7,7 @@ if(screenshots)fs.mkdirSync(screenshots,{recursive:true});
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true});
  try {
-  const page=await browser.newPage({viewport:{width:1440,height:940},colorScheme:'light'});
+  const page=await browser.newPage({viewport:{width:1440,height:940},colorScheme:'light',reducedMotion:'reduce'});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(process.env.SB_UI_BASE_URL);
   assert(await page.locator('#ask').isDisabled());
@@ -48,7 +48,9 @@ if(screenshots)fs.mkdirSync(screenshots,{recursive:true});
   assert.equal(await page.locator('#bookmarks li').count(),1);
   await page.locator('#disconnect').click();await page.locator('#token').fill('a'.repeat(32));await page.locator('#connect').click();
   await page.waitForFunction(()=>document.querySelectorAll('#bookmarks li').length===6);
-  await page.setViewportSize({width:390,height:844});await page.emulateMedia({colorScheme:'dark'});
+  await page.setViewportSize({width:390,height:844});await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.bookmark-title')).color==='rgb(233, 238, 231)');
+  assert.equal(await page.locator('#disconnect').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(32, 41, 35)');
   if(screenshots)await page.screenshot({path:path.join(screenshots,'mobile.png'),fullPage:true});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
   assert.deepEqual(errors,[]);

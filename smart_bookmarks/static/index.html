@@ -37,7 +37,7 @@
     button.danger {color:var(--danger)}
     button:disabled {opacity:.46;cursor:not-allowed}
     :focus-visible {outline:3px solid var(--accent); outline-offset:3px}
-    input,textarea,select {padding:10px 12px; min-height:42px; width:100%; min-width:0}
+    input,textarea,select {font-weight:400;padding:10px 12px; min-height:42px; width:100%; min-width:0}
     input::placeholder,textarea::placeholder {color:var(--subtle);opacity:1}
     input[type=file] {font-size:.84rem;padding:8px}
     textarea {resize:vertical; min-height:106px}
@@ -70,26 +70,26 @@
     .panel-head {display:flex;gap:10px;justify-content:space-between;align-items:center;padding:18px 20px;border-bottom:1px solid var(--line)}
     .toolbar {display:flex;gap:10px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line)}
     .toolbar input {flex:1}
-    .toolbar select {max-width:124px}
+    .toolbar select {max-width:150px}
     #bookmarks {list-style:none;padding:0;margin:0}
-    .bookmark {padding:18px 20px;display:grid;grid-template-columns:36px minmax(0,1fr);gap:12px;border-bottom:1px solid var(--line)}
+    .bookmark {padding:12px 20px;display:grid;grid-template-columns:36px minmax(0,1fr);gap:12px;border-bottom:1px solid var(--line)}
     .bookmark:last-child {border-bottom:0}
     .site-icon {width:36px;height:36px;display:grid;place-items:center;border-radius:9px;background:var(--accent-soft);color:var(--accent);font-weight:750;font-size:.9rem}
     .bookmark-head {display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
     .bookmark-title {color:var(--ink);font-weight:650;text-decoration:none;line-height:1.4;overflow-wrap:anywhere}
     .bookmark-title:hover {color:var(--accent);text-decoration:underline}
-    .bookmark .domain {color:var(--subtle);font-size:.78rem;margin:2px 0 9px;overflow-wrap:anywhere}
+    .bookmark .domain {color:var(--subtle);font-size:.78rem;margin:2px 0 6px;overflow-wrap:anywhere}
     .pill {display:inline-flex;align-items:center;gap:5px;border-radius:6px;padding:3px 7px;background:var(--soft);color:var(--subtle);font-size:.75rem;line-height:1.4;overflow-wrap:anywhere;max-width:100%}
     .tag.manual {background:var(--accent-soft);color:var(--accent)}
     .tag.ai::before {content:"✦";color:var(--accent)}
     .tag small {font-size:.67rem;font-weight:650;opacity:.85}
-    .tags {display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px}
+    .tags {display:flex;gap:5px;flex-wrap:wrap;margin-bottom:5px}
     .status {font-size:.75rem;font-weight:600;white-space:nowrap;flex:none}
     .status.ready {color:var(--accent);background:var(--accent-soft)}
     .status.pending,.status.fetching {color:var(--warning);background:var(--warning-soft)}
     .status.failed {color:var(--danger);background:var(--danger-soft)}
     .actions {display:flex;gap:5px;flex-wrap:wrap}
-    .actions button {min-height:34px;padding:5px 8px;font-size:.77rem;border-color:transparent;background:transparent;color:var(--subtle)}
+    .actions button {min-height:32px;padding:5px 8px;font-size:.77rem;border-color:transparent;background:transparent;color:var(--subtle)}
     .actions button.danger {color:var(--danger)}
     .notice {margin:6px 0;color:var(--warning);font-size:.78rem;overflow-wrap:anywhere}
     .pagination {display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding:12px 20px}
@@ -123,9 +123,13 @@
     @media(max-width:720px) {
       .shell {display:block}
       .rail {position:static;height:auto;gap:14px;padding:16px;border-right:0;border-bottom:1px solid var(--line)}
-      .rail nav {display:flex;flex-wrap:wrap}
-      .nav-link {padding:8px}
+      .rail nav {display:flex;flex-wrap:wrap;gap:4px}
+      .nav-link {padding:7px;gap:6px;font-size:.81rem}
+      .brand br {display:none}
       .account {border-top:1px solid var(--line);padding-top:12px}
+      .account.connected {display:flex;align-items:center;justify-content:space-between;gap:10px}
+      .account.connected .account-heading {margin:0}
+      .account.connected button {width:auto}
       .account .muted {margin-top:6px}
       main {padding:24px 12px}
       .page-header {padding:0 4px;margin-bottom:16px}
@@ -146,14 +150,14 @@
     <aside class="rail" aria-label="Workspace">
       <a class="brand" href="#library">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4-7 4V5a1 1 0 0 1 1-1z"/><path d="m9 10 2 2 4-4"/></svg>
-        <span>Smart<br>Bookmarks</span>
+        <span>Smart<br> Bookmarks</span>
       </a>
       <nav aria-label="Library navigation">
         <a class="nav-link" href="#library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 4v16"/></svg> Library</a>
         <a class="nav-link" href="#knowledge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z"/></svg> Ask &amp; search</a>
         <a class="nav-link" href="#save"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add &amp; import</a>
       </nav>
-      <div class="account">
+      <div id="account" class="account">
         <div class="account-heading"><span id="session-dot" class="dot" aria-hidden="true"></span><span id="session-state">Not connected</span></div>
         <div id="connect-fields">
           <label for="token">Account token</label>
