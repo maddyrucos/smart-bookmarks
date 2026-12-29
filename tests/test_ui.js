@@ -12,9 +12,10 @@ function deferred() {
 function node(id="") {
   return {id,disabled:false,value:"",textContent:"",files:[],children:[],
     appendChild(child) {this.children.push(child);},
+    focus() {}, setAttribute(name,value) {this[name]=value;},
     replaceChildren() {this.children=[];}};
 }
-function harness() {
+function harness(respond = null) {
   const nodes = new Map(), calls = [];
   const get = id => {
     if (!nodes.has(id)) nodes.set(id,node(id));
@@ -23,6 +24,7 @@ function harness() {
   const ctx = vm.createContext({document:{getElementById:get,createElement:()=>node()},
     URL, window:{confirm:()=>true,prompt:()=>null}, fetch:async (url,options)=>{
       calls.push({url,...options});
+      if (respond) { const result=await respond(url,options); if (result) return result; }
       return {ok:true,status:200,json:async()=>url==="/api/import" ?
         {created:1,existing:0,invalid:0} : url==="/api/ask" ?
         {mode:"ai",answer:"reply",sources:[]} : {items:[]}};
@@ -60,5 +62,50 @@ function harness() {
   read2.resolve("PREVIOUS_SESSION");
   await pending2;
   assert.equal(calls.filter(c=>c.url==="/api/import").length,1);
-  console.log("UI account-switch regression tests passed.");
+  // Invalid login leaves all private controls disabled.
+  const rejected=harness(async()=>({ok:false,status:401,json:async()=>({detail:"Invalid token"})}));
+  rejected.get("token").value="bad";
+  await rejected.get("connect").onclick();
+  assert.equal(rejected.get("session-state").textContent,"Not connected");
+  assert.equal(rejected.get("ask").disabled,true);
+  await rejected.get("add").onclick();
+  assert.equal(rejected.calls.length,1);
+
+  // Local filters only affect the current page; provenance stays explicit.
+  const fixture=[
+    {id:"1",url:"https://example.com/one",title:"Test one",status:"ready",tags:[{name:"python",source:"ai"}]},
+    {id:"2",url:"https://example.com/two",title:"Test two",status:"pending",tags:[{name:"reading",source:"manual"}]}
+  ];
+  const waiting=deferred();
+  const ui=harness(async(url,options)=>{
+    if (url==="/api/ask") return waiting.promise;
+    if (url.startsWith("/api/bookmarks?")) return {ok:true,status:200,json:async()=>({items:options.headers.Authorization==="Bearer A"?fixture:[]})};
+  });
+  const u=ui.get;
+  u("token").value="A";await u("connect").onclick();
+  assert.equal(u("bookmarks").children.length,2);
+  assert.equal(u("bookmarks").children[0].children[1].children[2].children[0].title,"AI tag");
+  u("filter").value="python";u("filter").oninput();
+  assert.equal(u("bookmarks").children.length,1);
+  assert.equal(u("page").textContent,"1 of 2 on this page · 1–2");
+  assert.equal(ui.calls.length,1);
+  u("status-filter").value="pending";u("status-filter").oninput();
+  assert.equal(u("bookmarks").children.length,0);
+  assert.equal(u("empty").textContent,"No matches on this page.");
+  u("question").value="Python concurrency";
+  const oldAnswer=u("ask").onclick();
+  assert.equal(u("search").disabled,true);
+  await u("search").onclick();
+  assert.equal(ui.calls.filter(c=>c.url==="/api/search").length,0);
+  u("disconnect").onclick();
+  u("token").value="B";await u("connect").onclick();
+  waiting.resolve({ok:true,status:200,json:async()=>({mode:"ai",answer:"PRIVATE_ANSWER",sources:[]})});
+  await oldAnswer;
+  assert.equal(u("answer").textContent,"");
+  assert.equal(u("mode").textContent,"");
+  assert.equal(u("filter").value,"");
+  assert.equal(u("status-filter").value,"");
+  assert.equal(u("question").value,"");
+  assert.equal(u("ask").disabled,false);
+  console.log("UI account-switch, filter, login and stale-answer regression tests passed.");
 })().catch(err=>{console.error(err);process.exitCode=1;});

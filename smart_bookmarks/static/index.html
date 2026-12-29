@@ -5,52 +5,210 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Smart Bookmarks</title>
   <style>
-    :root{color-scheme:light dark;font:16px system-ui,sans-serif}
-    body{max-width:900px;margin:2rem auto;padding:0 1rem}
-    h1{margin-bottom:.2em} h2{margin-top:0}
-    section{border:1px solid #8886;border-radius:12px;padding:1rem;margin:1rem 0}
-    input,button,textarea{font:inherit;padding:.45rem;margin:.25rem 0;max-width:100%;box-sizing:border-box}
-    input[type=url],input[type=text],input[type=password],textarea{width:100%}
-    button{cursor:pointer}
-    li{margin:.75rem 0}
-    .muted{opacity:.75;font-size:.9em}
-    .actions{display:flex;gap:.5rem;flex-wrap:wrap}
-    .pill{display:inline-block;border:1px solid #8886;border-radius:20px;padding:2px 8px;margin:3px;font-size:.8rem}
-    #answer{white-space:pre-wrap;overflow-wrap:anywhere}
-    #message{min-height:1.5em}
-    a{overflow-wrap:anywhere}
+    :root {
+      color-scheme: light dark;
+      --canvas: #f5f6f3; --surface: #fff; --rail: #edf0ea; --ink: #202a27;
+      --subtle: #596760; --line: #dce3db; --soft: #f2f5ef;
+      --accent: #286047; --accent-hover: #194833; --on-accent: #fff;
+      --accent-soft: #e4eee6; --danger: #a13838; --danger-soft: #fae9e7;
+      --warning: #79550e; --warning-soft: #f9eed1;
+      --shadow: 0 2px 6px #233a2410;
+      font: 15px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #171d19; --surface: #202923; --rail: #1b241e; --ink: #e9eee7;
+        --subtle: #aebdb1; --line: #3a493e; --soft: #29362c;
+        --accent: #91c9a5; --accent-hover: #aee0b9; --on-accent: #13251a;
+        --accent-soft: #304636; --danger: #f8a5a0; --danger-soft: #492e2d;
+        --warning: #edcc83; --warning-soft: #443b25; --shadow:none;
+      }
+    }
+    * {box-sizing:border-box}
+    [hidden] {display:none!important}
+    body {margin:0; background:var(--canvas); color:var(--ink)}
+    a {color:var(--accent); overflow-wrap:anywhere; text-underline-offset:3px}
+    button,input,textarea,select {font:inherit; color:inherit}
+    button,input,textarea,select {border:1px solid var(--line); border-radius:8px; background:var(--surface)}
+    button {padding:8px 13px; font-size:.88rem; font-weight:600; cursor:pointer; min-height:40px}
+    button:hover:not(:disabled) {background:var(--soft); border-color:var(--subtle)}
+    button.primary {background:var(--accent); border-color:var(--accent); color:var(--on-accent)}
+    button.primary:hover:not(:disabled) {background:var(--accent-hover); border-color:var(--accent-hover)}
+    button.danger {color:var(--danger)}
+    button:disabled {opacity:.46;cursor:not-allowed}
+    :focus-visible {outline:3px solid var(--accent); outline-offset:3px}
+    input,textarea,select {padding:10px 12px; min-height:42px; width:100%; min-width:0}
+    input::placeholder,textarea::placeholder {color:var(--subtle);opacity:1}
+    input[type=file] {font-size:.84rem;padding:8px}
+    textarea {resize:vertical; min-height:106px}
+    label {display:block; font-size:.82rem; font-weight:600; margin-bottom:9px}
+    label > input,label > textarea {margin-top:5px}
+    .muted {color:var(--subtle);font-size:.83rem}
+    .shell {min-height:100vh; display:grid; grid-template-columns:224px minmax(0,1fr)}
+    .rail {position:sticky;top:0;height:100vh;align-self:start;overflow:auto;background:var(--rail); border-right:1px solid var(--line); padding:28px 18px; display:flex; flex-direction:column; gap:38px; min-width:0}
+    .brand {display:flex;align-items:center;gap:11px;font-size:1.04rem;letter-spacing:-.03em;font-weight:750;color:var(--ink);text-decoration:none;padding:0 6px}
+    .brand svg {flex:none; width:34px;height:34px; background:var(--accent); color:var(--on-accent); padding:7px; border-radius:10px}
+    .rail nav {display:grid;gap:5px}
+    .nav-link {display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:8px;color:var(--ink);text-decoration:none;font-weight:600;font-size:.88rem}
+    .nav-link:hover {background:var(--accent-soft)}
+    .nav-link svg {width:17px;height:17px;flex:none;color:var(--accent)}
+    .account {margin-top:auto; min-width:0}
+    .account-heading {display:flex;align-items:center;gap:8px;font-size:.8rem;font-weight:650;margin-bottom:12px}
+    .dot {width:8px;height:8px;border-radius:100%;background:var(--subtle);flex:none}
+    .dot.connected {background:var(--accent)}
+    .account input {margin-bottom:8px}
+    .account button {width:100%}
+    .account .muted {margin:9px 0 0}
+    main {width:100%;max-width:1510px;margin:0 auto;padding:38px clamp(18px,3vw,48px) 48px;min-width:0}
+    .page-header {display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:24px}
+    h1 {font-size:clamp(1.7rem,2.4vw,2.25rem);letter-spacing:-.05em;line-height:1.15;margin:0;font-weight:720}
+    h2 {font-size:1.08rem;letter-spacing:-.025em;margin:0;line-height:1.35}
+    h3 {font-size:.88rem;margin:0 0 10px}
+    .card {background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);min-width:0}
+    .columns {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(290px,1fr);gap:22px;align-items:start}
+    .side {display:grid;gap:18px;min-width:0}
+    .panel-head {display:flex;gap:10px;justify-content:space-between;align-items:center;padding:18px 20px;border-bottom:1px solid var(--line)}
+    .toolbar {display:flex;gap:10px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line)}
+    .toolbar input {flex:1}
+    .toolbar select {max-width:124px}
+    #bookmarks {list-style:none;padding:0;margin:0}
+    .bookmark {padding:18px 20px;display:grid;grid-template-columns:36px minmax(0,1fr);gap:12px;border-bottom:1px solid var(--line)}
+    .bookmark:last-child {border-bottom:0}
+    .site-icon {width:36px;height:36px;display:grid;place-items:center;border-radius:9px;background:var(--accent-soft);color:var(--accent);font-weight:750;font-size:.9rem}
+    .bookmark-head {display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+    .bookmark-title {color:var(--ink);font-weight:650;text-decoration:none;line-height:1.4;overflow-wrap:anywhere}
+    .bookmark-title:hover {color:var(--accent);text-decoration:underline}
+    .bookmark .domain {color:var(--subtle);font-size:.78rem;margin:2px 0 9px;overflow-wrap:anywhere}
+    .pill {display:inline-flex;align-items:center;gap:5px;border-radius:6px;padding:3px 7px;background:var(--soft);color:var(--subtle);font-size:.75rem;line-height:1.4;overflow-wrap:anywhere;max-width:100%}
+    .tag.manual {background:var(--accent-soft);color:var(--accent)}
+    .tag.ai::before {content:"✦";color:var(--accent)}
+    .tag small {font-size:.67rem;font-weight:650;opacity:.85}
+    .tags {display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px}
+    .status {font-size:.75rem;font-weight:600;white-space:nowrap;flex:none}
+    .status.ready {color:var(--accent);background:var(--accent-soft)}
+    .status.pending,.status.fetching {color:var(--warning);background:var(--warning-soft)}
+    .status.failed {color:var(--danger);background:var(--danger-soft)}
+    .actions {display:flex;gap:5px;flex-wrap:wrap}
+    .actions button {min-height:34px;padding:5px 8px;font-size:.77rem;border-color:transparent;background:transparent;color:var(--subtle)}
+    .actions button.danger {color:var(--danger)}
+    .notice {margin:6px 0;color:var(--warning);font-size:.78rem;overflow-wrap:anywhere}
+    .pagination {display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding:12px 20px}
+    .pagination .actions button {border-color:var(--line)}
+    .empty {padding:55px 20px;text-align:center;color:var(--subtle);font-size:.9rem}
+    .body {padding:18px 20px}
+    .split {display:flex;gap:8px}
+    .split button {flex:1}
+    .add-panel .primary {width:100%;margin-top:4px}
+    details {border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+    summary {font-size:.86rem;font-weight:600;cursor:pointer}
+    details input {margin-top:12px}
+    details button {margin-top:8px;width:100%}
+    .safety {font-size:.76rem;color:var(--subtle);margin:10px 0 0}
+    #message {font-size:.84rem;color:var(--subtle);overflow-wrap:anywhere;min-width:0;margin:0 0 16px}
+    #message:empty {display:none}
+    #answer {white-space:pre-wrap;overflow-wrap:anywhere;font-size:.91rem;line-height:1.7}
+    #mode {font-size:.76rem;margin:14px 0 9px;color:var(--subtle);overflow-wrap:anywhere}
+    #mode:empty {display:none}
+    #sources {margin:12px 0 0;padding-left:22px;overflow-wrap:anywhere}
+    #sources:empty {display:none}
+    #sources li {padding:12px 0;border-top:1px solid var(--line);font-size:.83rem}
+    #sources li p {margin:5px 0 0;white-space:pre-wrap}
+    #sources li a {font-weight:600}
+    @media(max-width:1050px) {
+      .shell {grid-template-columns:190px minmax(0,1fr)}
+      main {padding-inline:22px}
+      .columns {grid-template-columns: minmax(0,1fr)}
+      .side {grid-template-columns:repeat(2,minmax(0,1fr))}
+    }
+    @media(max-width:720px) {
+      .shell {display:block}
+      .rail {position:static;height:auto;gap:14px;padding:16px;border-right:0;border-bottom:1px solid var(--line)}
+      .rail nav {display:flex;flex-wrap:wrap}
+      .nav-link {padding:8px}
+      .account {border-top:1px solid var(--line);padding-top:12px}
+      .account .muted {margin-top:6px}
+      main {padding:24px 12px}
+      .page-header {padding:0 4px;margin-bottom:16px}
+      .columns,.side {grid-template-columns:minmax(0,1fr);gap:14px}
+      .panel-head,.body,.bookmark,.toolbar,.pagination {padding-inline:14px}
+      .toolbar {flex-wrap:wrap}
+      .toolbar input {flex-basis:100%}
+      .toolbar select {max-width:none}
+      .bookmark {grid-template-columns:30px minmax(0,1fr);gap:9px}
+      .site-icon {width:30px;height:30px}
+      .actions button {min-height:40px}
+    }
+    @media(prefers-reduced-motion:no-preference) {button,a {transition:background .12s,color .12s,border-color .12s}}
   </style>
 </head>
 <body>
-  <header><h1>Smart Bookmarks</h1><p class="muted">Your private, searchable reading library</p></header>
-  <section>
-    <h2>Connect to your library</h2>
-    <label>Account token <input id="token" type="password" autocomplete="off"></label>
-    <button id="connect">Connect</button> <button id="disconnect">Disconnect</button>
-    <p class="muted">The token remains in this page's memory, not browser storage.</p>
-    <div id="message" role="status"></div>
-  </section>
-  <section>
-    <h2>Save a bookmark</h2>
-    <label>Public web page URL <input id="url" type="url" placeholder="https://example.com/article"></label>
-    <label>Title (optional) <input id="title" type="text"></label>
-    <button id="add">Add to library</button>
-    <h3>Import bookmarks</h3>
-    <input id="file" type="file" accept=".html,.htm,text/html">
-    <button id="import">Import browser HTML export</button>
-    <p class="muted">Only import links safe to fetch without credentials. URLs with query parameters are saved but never fetched. Run the worker to process pending bookmarks.</p>
-  </section>
-  <section>
-    <h2>Ask your knowledge base</h2>
-    <textarea id="question" rows="3" placeholder="What do my saved pages say about…?"></textarea>
-    <button id="search">Find bookmarks</button> <button id="ask">Ask saved content</button>
-    <p id="mode" class="muted"></p><div id="answer"></div><ol id="sources"></ol>
-  </section>
-  <section>
-    <h2>Your bookmarks</h2>
-    <button id="refresh">Refresh</button> <button id="prev">Previous</button> <button id="next">Next</button>
-    <p id="page" class="muted"></p><ul id="bookmarks"></ul>
-  </section>
+  <div class="shell">
+    <aside class="rail" aria-label="Workspace">
+      <a class="brand" href="#library">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4-7 4V5a1 1 0 0 1 1-1z"/><path d="m9 10 2 2 4-4"/></svg>
+        <span>Smart<br>Bookmarks</span>
+      </a>
+      <nav aria-label="Library navigation">
+        <a class="nav-link" href="#library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 4v16"/></svg> Library</a>
+        <a class="nav-link" href="#knowledge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z"/></svg> Ask &amp; search</a>
+        <a class="nav-link" href="#save"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add &amp; import</a>
+      </nav>
+      <div class="account">
+        <div class="account-heading"><span id="session-dot" class="dot" aria-hidden="true"></span><span id="session-state">Not connected</span></div>
+        <div id="connect-fields">
+          <label for="token">Account token</label>
+          <input id="token" type="password" autocomplete="off" placeholder="Paste token">
+          <button id="connect" class="primary">Connect</button>
+          <p class="muted">Token stays in page memory.</p>
+        </div>
+        <button id="disconnect" hidden>Disconnect</button>
+      </div>
+    </aside>
+    <main>
+      <header class="page-header"><h1>Your library</h1><a href="#save">+ Add link</a></header>
+      <p id="message" role="status" aria-live="polite"></p>
+      <div class="columns">
+        <section id="library" class="card" aria-labelledby="library-title">
+          <div class="panel-head"><h2 id="library-title">Bookmarks</h2><button id="refresh" disabled>Refresh</button></div>
+          <div class="toolbar">
+            <input id="filter" type="search" placeholder="Filter this page by title or tag" aria-label="Filter this page by title, URL or tag" disabled>
+            <select id="status-filter" aria-label="Filter this page by status" disabled>
+              <option value="">All statuses</option><option value="ready">Ready</option><option value="pending">Pending</option><option value="fetching">Fetching</option><option value="failed">Failed</option>
+            </select>
+          </div>
+          <p id="empty" class="empty">Connect to view your bookmarks.</p>
+          <ul id="bookmarks"></ul>
+          <footer class="pagination"><span id="page" class="muted" aria-live="polite"></span><div class="actions"><button id="prev" disabled>Previous</button><button id="next" disabled>Next</button></div></footer>
+        </section>
+        <div class="side">
+          <section id="knowledge" class="card" aria-labelledby="knowledge-title">
+            <div class="panel-head"><h2 id="knowledge-title">Ask &amp; search</h2></div>
+            <div class="body">
+              <label for="question">Question or search</label>
+              <textarea id="question" rows="3" maxlength="2000" placeholder="What are you looking for?" disabled></textarea>
+              <div class="split"><button id="search" disabled>Find bookmarks</button><button id="ask" class="primary" disabled>Ask saved content</button></div>
+              <p id="mode" role="status"></p><div id="answer" aria-live="polite"></div><ol id="sources" aria-label="Sources and matches"></ol>
+            </div>
+          </section>
+          <section id="save" class="card add-panel" aria-labelledby="save-title">
+            <div class="panel-head"><h2 id="save-title">Add bookmark</h2></div>
+            <div class="body">
+              <label for="url">URL<input id="url" type="url" maxlength="2048" placeholder="https://…" disabled></label>
+              <label for="title">Title (optional)<input id="title" type="text" maxlength="300" disabled></label>
+              <button id="add" class="primary" disabled>Save bookmark</button>
+              <p class="safety">Use public links without secrets. Query URLs are saved, not fetched.</p>
+              <details id="import-panel">
+                <summary>Import browser bookmarks</summary>
+                <input id="file" type="file" accept=".html,.htm,text/html" aria-label="Browser bookmarks HTML export" disabled>
+                <button id="import" disabled>Import HTML</button>
+                <p class="safety">Review your exported links before importing. A worker collects eligible pages.</p>
+              </details>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
   <script src="/app.js" defer></script>
 </body>
 </html>

@@ -71,3 +71,20 @@ egress policies and filesystem limits, and use consistent SQLite backup and
 tested restore procedures. Preserve owner scope, existing snapshots and vectors
 during schema upgrade. Production sign-up, tenant isolation, comprehensive
 erasure/retention, distributed quotas and ANN are out of MVP scope.
+
+### Library interface
+The self-hosted web UI SHALL provide a responsive bookmark library with
+compact status and tag provenance, save/import controls, and a distinct
+search/answer panel with visible source excerpts and degraded retrieval modes.
+Local title/URL/tag and status filters MUST be explicitly scoped to the loaded
+page; full collection search continues through the authenticated POST API.
+The interface SHALL remain usable in light and dark system themes and via
+keyboard without external assets or third-party scripts. Keep operational
+copy concise while retaining warnings about secret URLs and AI evidence.
+
+An account token SHALL be kept only in the current page's memory. Before a
+successful connection, private operations SHALL be disabled. Switching or
+disconnecting accounts MUST clear the page, filters, drafts, selected import
+and results; stale async work MUST NOT populate the active view or submit a
+file under a different account. Source and bookmark data MUST render as text
+and only credential-free HTTP(S) links may be clickable.
