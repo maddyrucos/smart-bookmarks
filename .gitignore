@@ -224,3 +224,6 @@ data/
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
+
+# Optional browser smoke dependencies
+tests/browser/node_modules/

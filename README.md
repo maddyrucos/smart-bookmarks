@@ -6,12 +6,11 @@ This branch is a working, single-host MVP, not a production multi-tenant SaaS.
 
 ## Quick start (Python 3.11+)
 
-Clone the repository and switch to the feature branch when testing this MVP:
+Clone the repository:
 
 ```bash
 git clone https://github.com/maddyrucos/smart-bookmarks.git
 cd smart-bookmarks
-git switch feature/self-hosted-readiness  # or main once the readiness PR is merged
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
@@ -42,6 +41,8 @@ python -m smart_bookmarks.worker
 # Or drain the first 50 pending jobs and exit:
 python -m smart_bookmarks.worker --once --max-jobs 50
 ```
+
+The library has compact bookmark rows, tag and status badges, light/dark system themes and a separate Ask & search panel. On mobile, use the floating AI button in the lower-right corner to open the panel without scrolling past the library. Filters apply to the currently loaded page; **Find bookmarks** searches the collection. Tag colors and tooltips distinguish manual, AI and heuristic tags.
 
 Pending bookmarks are collected by the worker, which polls a durable SQLite-backed queue. Use **Refresh** to see ingestion results, or **Fetch / refresh** to queue another attempt (HTTP 202). The worker is required; API requests never fetch websites. Failed pages can be retried manually. Only one job may own a bookmark's ingestion lease at a time; an abandoned lease expires and can be recovered. Previous successful snapshots remain searchable if a refresh fails. Deleting a bookmark deletes its text, tags and search index. A successful DELETE (204) fences future model calls from that ingestion job even if a fetch is still returning. If a model call is currently in progress, DELETE returns 409 and must be retried; no SQLite writer lock is held during the call. Already-started transmissions, independent Q&A requests, provider logs and backups cannot be retroactively revoked. Run both processes under the same dedicated account on one local POSIX filesystem.
 
@@ -157,7 +158,19 @@ node extension/popup.test.js
 node tests/test_ui.js
 ```
 
-Tests exercise the actual FastAPI API with a temporary database, fixture website content and mock local model outputs, with no paid API or external service. They also cover per-account isolation, redirect and DNS checks, duplicate imports, queue lease fencing, manual tag persistence, citation validation offline fallback, persisted hybrid retrieval and vector invalidation. The extension’s Node tests cover bookmark flattening, destination validation, HTML escaping and batching; UI tests reproduce account switching during a delayed private-file read and verify that no request is sent using another user’s token. See existing PR review workflows under `.github/workflows/`; this MVP adds a separate service-test workflow.
+Tests exercise the actual FastAPI API with a temporary database, fixture website content and mock local model outputs, with no paid API or external service. They also cover per-account isolation, redirect and DNS checks, duplicate imports, queue lease fencing, manual tag persistence, citation validation offline fallback, persisted hybrid retrieval and vector invalidation. The extension’s Node tests cover bookmark flattening, destination validation, HTML escaping and batching; UI tests reproduce account switching during a delayed private-file read and verify that no request is sent using another user’s token. The service-test workflow under `.github/workflows/` runs these checks.
+
+### Browser smoke (optional)
+
+This uses a temporary database containing only synthetic bookmarks, and no
+worker or model services. Install the test-only browser dependency and run
+the smoke against an installed Chromium/Chrome:
+```bash
+npm ci --prefix tests/browser --ignore-scripts
+CHROMIUM_PATH="$(command -v google-chrome)" python tests/browser/run.py
+```
+Set `SB_UI_SCREENSHOTS` to an output directory for desktop/light and mobile/dark
+screenshots. CI runs the same smoke on its Chrome browser.
 
 ## License
 
